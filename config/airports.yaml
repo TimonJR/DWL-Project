@@ -1,0 +1,103 @@
+# =============================================================================
+# airports.yaml — monitored airports (shared configuration for all pipelines)
+# =============================================================================
+# Used by:
+#   - adsb.lol ingestion   -> lat, lon, poll_radius_nm
+#   - AirLabs ingestion    -> icao, iata
+#   - Open-Meteo ingestion -> lat, lon
+#   - Silver transforms    -> elevation_ft, movement_radius_nm, tier
+#
+# Source of coordinates, elevation and type: OurAirports (airports.csv,
+# public domain), https://github.com/davidmegginson/ourairports-data
+#
+# Conventions:
+#   - Airports are identified by ICAO code everywhere in the data lake.
+#   - All times in the pipeline are UTC; `timezone` is only used for
+#     reporting (e.g. local hour of day in Tableau).
+#   - To add an airport, copy a block and set `active: true`. No code change
+#     is needed.
+# =============================================================================
+
+schema_version: 1
+
+defaults:
+  # Radius around the airport for each adsb.lol request (nautical miles).
+  # Small enough to keep neighbouring airports apart, large enough to see
+  # approach and departure paths.
+  poll_radius_nm: 15
+  # Radius within which a ground contact counts as a take-off or landing
+  # at this airport (nautical miles).
+  movement_radius_nm: 5
+  timezone: Europe/Zurich
+
+airports:
+  # --- Pilot phase (3 airports, one per tier) --------------------------------
+
+  - icao: LSZH
+    iata: ZRH
+    name: Zürich Airport
+    country: CH
+    lat: 47.458056
+    lon: 8.548056
+    elevation_ft: 1417
+    ourairports_type: large_airport
+    tier: hub
+    active: true
+
+  - icao: LSGG
+    iata: GVA
+    name: Geneva International Airport
+    country: CH
+    lat: 46.238098
+    lon: 6.10895
+    elevation_ft: 1411
+    ourairports_type: large_airport
+    tier: large
+    active: true
+
+  - icao: LSZB
+    iata: BRN
+    name: Bern Airport
+    country: CH
+    lat: 46.912736
+    lon: 7.498819
+    elevation_ft: 1671
+    ourairports_type: medium_airport
+    tier: regional
+    active: true
+
+  # --- Candidates for scaling up (inactive) ----------------------------------
+
+  - icao: LFSB
+    iata: BSL
+    name: EuroAirport Basel-Mulhouse-Freiburg
+    country: FR
+    lat: 47.60068
+    lon: 7.521117
+    elevation_ft: 885
+    ourairports_type: large_airport
+    tier: large
+    active: false
+
+  - icao: LSZA
+    iata: LUG
+    name: Lugano Airport
+    country: CH
+    lat: 46.004299
+    lon: 8.91058
+    elevation_ft: 915
+    ourairports_type: medium_airport
+    tier: regional
+    active: false
+
+  - icao: EDDF
+    iata: FRA
+    name: Frankfurt Main Airport
+    country: DE
+    lat: 50.026706
+    lon: 8.55835
+    elevation_ft: 364
+    ourairports_type: large_airport
+    tier: hub
+    timezone: Europe/Berlin
+    active: false
