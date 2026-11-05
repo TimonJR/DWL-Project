@@ -20,11 +20,12 @@ def load_airports(path):
             airport.setdefault("poll_radius_nm", radius)
             airports.append(airport)
     print(airports)
+    json.loads(airports)
     return airports
 
 
 #setting up the URL. with the params we can adjust where and what we want to call. 
-def lambda_handler():
+def fetch():
 
     url = "https://api.open-meteo.com/v1/forecast?"
     params = {
