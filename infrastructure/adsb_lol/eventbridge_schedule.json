@@ -1,0 +1,17 @@
+{
+  "Name": "adsb-lol-ingestion-every-2-min",
+  "Description": "Triggers the adsb.lol ingestion Lambda every 2 minutes",
+  "ScheduleExpression": "rate(2 minutes)",
+  "FlexibleTimeWindow": {
+    "Mode": "OFF"
+  },
+  "State": "ENABLED",
+  "Target": {
+    "Arn": "arn:aws:lambda:us-east-1:678080238350:function:adsb-lol-ingestion",
+    "RoleArn": "arn:aws:iam::678080238350:role/service-role/<SCHEDULER_ROLE_NAME>",
+    "Input": "{}",
+    "RetryPolicy": {
+      "MaximumRetryAttempts": 0
+    }
+  }
+}
