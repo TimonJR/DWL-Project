@@ -1,5 +1,27 @@
 import json 
 import urllib.request
+import time
+import os
+import json
+import boto3
+import yaml
+
+CONFIG_PATH = os.environ.get("AIRPORTS_CONFIG", "config/airports.yaml")
+
+
+def load_airports(path):
+    """Return the list of active airports from airports.yaml."""
+    with open(path, encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+    radius = config["defaults"]["poll_radius_nm"]
+    airports = []
+    for airport in config["airports"]:
+        if airport["active"]:
+            airport.setdefault("poll_radius_nm", radius)
+            airports.append(airport)
+    print(airports)
+    return airports
+
 
 #setting up the URL. with the params we can adjust where and what we want to call. 
 def lambda_handler():
@@ -41,6 +63,9 @@ def lambda_handler():
 
 
 
+if __name__ == "__main__":
+    lambda_handler()
+    load_airports(CONFIG_PATH)
 
 
 
