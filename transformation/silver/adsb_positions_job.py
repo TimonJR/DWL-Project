@@ -143,11 +143,17 @@ positions = (
 # ---------------------------------------------------------------------------
 # 4. Simple data quality log
 # ---------------------------------------------------------------------------
+# Polls are counted on the raw files, so polls without any aircraft count too
+poll_counts = (
+    raw.withColumn("airport_icao",
+                   F.regexp_extract("source_file", r"airport=([A-Z0-9]{4})", 1))
+    .groupBy("airport_icao")
+    .agg(F.countDistinct("source_file").alias("polls"))
+)
 summary = (
     positions.groupBy("airport_icao")
-    .agg(F.countDistinct("source_file").alias("polls"),
-         F.count("*").alias("rows"),
-         F.countDistinct("hex").alias("aircraft"))
+    .agg(F.count("*").alias("rows"), F.countDistinct("hex").alias("aircraft"))
+    .join(poll_counts, "airport_icao", "right")
     .collect()
 )
 for row in summary:
