@@ -1,18 +1,3 @@
-"""
-AWS Lambda: Ingest OurAirports-Daten (airports.csv, countries.csv) in einen S3 Data Lake.
-
-Quelle: https://github.com/davidmegginson/ourairports-data
-Ziel:   s3://<TARGET_BUCKET>/<TARGET_PREFIX>/<dataset>/ingest_date=YYYY-MM-DD/<dataset>.csv
-
-Umgebungsvariablen:
-  TARGET_BUCKET    (Pflicht)  Name des S3-Buckets
-  TARGET_PREFIX    (optional) Default: "raw/ourairports"
-  DATASETS         (optional) Default: "airports,countries"
-  SOURCE_BASE_URL  (optional) Default: raw.githubusercontent.com/.../main
-
-Keine externen Abhaengigkeiten noetig (nur Standardbibliothek + boto3 aus der Lambda-Runtime).
-"""
-
 import csv
 import hashlib
 import io
@@ -34,14 +19,15 @@ SOURCE_BASE_URL = os.environ.get(
     "https://raw.githubusercontent.com/davidmegginson/ourairports-data/main",
 ).rstrip("/")
 TARGET_BUCKET = os.environ["TARGET_BUCKET"]
-TARGET_PREFIX = os.environ.get("TARGET_PREFIX", "raw/ourairports").strip("/")
+TARGET_PREFIX = os.environ.get("TARGET_PREFIX", "bronze/ourairports").strip("/")
 DEFAULT_DATASETS = [
-    d.strip() for d in os.environ.get("DATASETS", "airports,countries").split(",") if d.strip()
+    d.strip() for d in os.environ.get("DATASETS", "airports,countries,runways").split(",") if d.strip()
 ]
 
 EXPECTED_COLUMNS = {
     "airports": {"id", "ident", "type", "name", "latitude_deg", "longitude_deg", "iso_country"},
     "countries": {"id", "code", "name", "continent"},
+    "runways": {"airport_ident", "length_ft", "surface", "closed"},
 }
 
 s3 = boto3.client("s3")
