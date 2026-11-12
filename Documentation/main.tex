@@ -1,0 +1,88 @@
+% Template created by Jakub Tkaczuk at the Department of Cryogenic Engineering of CEA-Grenoble
+% and modified for the Global Health Engineering chair of ETH Zurich
+
+\documentclass[
+    12pt,
+    a4paper,
+    oneside  % single-sided layout to avoid blank pages and fancyhdr warnings
+]{report}
+
+\usepackage{import}
+\usepackage{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+
+\usepackage{StyleAndSettings}
+\usepackage{tabularx}
+\usepackage{enumitem}
+
+
+\begin{document}
+
+%%%%%%%%%%%%%%%%%%
+%% Front matter %%
+%%%%%%%%%%%%%%%%%%
+
+\pagenumbering{roman}
+\pagestyle{plain}  % simple header/footer for title page
+
+% Title page
+\clearpage
+\input{./chapters/title.tex}
+
+% Optional: acknowledgements
+% \input{./chapters/acknowledgements.tex}
+
+% TOC and lists
+\clearpage
+\pagestyle{plain}
+\tableofcontents
+
+\listoftables
+\addcontentsline{toc}{chapter}{List of Tables}
+\phantomsection
+
+\listoffigures
+\addcontentsline{toc}{chapter}{List of Figures}
+\phantomsection
+
+% Optional: abstract
+% \clearpage
+% \input{./chapters/00_abstract.tex}
+
+%%%%%%%%%%%%%%%%%
+%% Main matter %%
+%%%%%%%%%%%%%%%%%
+
+\clearpage
+\pagenumbering{arabic}
+\pagestyle{plain}
+
+\input{./chapters/01_introduction.tex}
+\input{./chapters/02_datalake.tex}
+\input{./chapters/03_data-ingestion.tex}
+\input{./chapters/04_data-storage.tex}
+\input{./chapters/05_data-transformation.tex}
+\input{./chapters/06_datawarehouse.tex}
+\input{./chapters/07_datavisualization.tex}
+\input{./chapters/08_conclusions.tex}
+
+%%%%%%%%%%%%%%%%%%
+%% Bibliography %%
+%%%%%%%%%%%%%%%%%%
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{chapter}{Bibliography}
+\pagestyle{plain}
+\begin{singlespace}
+\printbibliography
+\end{singlespace}
+
+%%%%%%%%%%%%%
+%% Appendix %%
+%%%%%%%%%%%%%
+
+\appendix
+\input{./chapters/09_appendix_A.tex}
+
+\end{document}
