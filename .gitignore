@@ -26,3 +26,4 @@ build/
 *.run.xml
 *-blx.bib
 *.xdv
+*.bcf
