@@ -1,5 +1,6 @@
 build/
 .venv.DS_Store
+.venv
 
 
 ##############ignore der Documentation
