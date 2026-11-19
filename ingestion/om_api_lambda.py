@@ -39,7 +39,7 @@ def assemble_url(lat, long, url):
     params = {
     "latitude": lat,
     "longitude": long,
-    "hourly": ["rain", "showers", "snowfall", "precipitation", "visibility", 
+    "current": ["rain", "showers", "snowfall", "precipitation", "visibility", 
                "wind_speed_10m", "wind_speed_80m", "wind_speed_120m", "wind_speed_180m", 
                "wind_direction_10m", "wind_direction_80m", "wind_direction_180m", "wind_direction_120m", 
                "wind_gusts_10m"],
@@ -135,3 +135,9 @@ def lambda_handler(event, context):
     
     logger.info(f"Ingestion completed. Stored: {stored}, Failed: {failed}")
     return {"stored": stored, "failed": failed}
+
+
+
+
+
+
