@@ -1,0 +1,51 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListBucketPrefixes",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::hslu-dwdl-weather-flights-team3",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["bronze/open-meteo/*", "silver/open_meteo/*"]
+        }
+      }
+    },
+    {
+      "Sid": "ReadBronze",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::hslu-dwdl-weather-flights-team3/bronze/open-meteo/*"
+    },
+    {
+      "Sid": "ReadWriteSilver",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::hslu-dwdl-weather-flights-team3/silver/open_meteo/*"
+    },
+    {
+      "Sid": "ReadJobScript",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::aws-glue-assets-678080238350-us-east-1/scripts/*"
+    },
+    {
+      "Sid": "GlueCatalogSilver",
+      "Effect": "Allow",
+      "Action": [
+        "glue:GetDatabase",
+        "glue:GetDatabases",
+        "glue:GetTable",
+        "glue:GetTables",
+        "glue:CreateTable",
+        "glue:UpdateTable"
+      ],
+      "Resource": [
+        "arn:aws:glue:*:*:catalog",
+        "arn:aws:glue:*:*:database/wx_silver",
+        "arn:aws:glue:*:*:table/wx_silver/*"
+      ]
+    }
+  ]
+}

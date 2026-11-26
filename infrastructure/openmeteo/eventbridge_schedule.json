@@ -1,0 +1,19 @@
+{
+  "Name": "Open-Meteo_hourly",
+  "Description": "Triggers the Open-Meteo ingestion Lambda every hour at minute 15",
+  "ScheduleExpression": "cron(15 * * * ? *)",
+  "ScheduleExpressionTimezone": "Europe/Zurich",
+  "FlexibleTimeWindow": {
+    "Mode": "OFF"
+  },
+  "State": "ENABLED",
+  "Target": {
+    "Arn": "arn:aws:lambda:us-east-1:678080238350:function:Data_Ingestion_Openmeteo",
+    "RoleArn": "arn:aws:iam::678080238350:role/service-role/<SCHEDULER_ROLE_NAME>",
+    "RetryPolicy": {
+      "MaximumEventAgeInSeconds": 86400,
+      "MaximumRetryAttempts": 0
+    }
+  },
+  "ActionAfterCompletion": "NONE"
+}
