@@ -1,7 +1,7 @@
 build/
 .venv.DS_Store
 .venv
-
+.DS_Store
 
 ##############ignore der Documentation
 # Backups
