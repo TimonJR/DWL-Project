@@ -1,0 +1,22 @@
+{
+  "Name": "airlabs-bronze-every-4h",
+  "Description": "Triggers the AirLabs ingestion Lambda every 4 hours (00, 04, 08, 12, 16, 20 Europe/Zurich)",
+  "ScheduleExpression": "cron(0 */4 * * ? *)",
+  "ScheduleExpressionTimezone": "Europe/Zurich",
+  "StartDate": "2026-11-25T22:00:00+00:00",
+  "EndDate": "2027-01-09T23:00:00+00:00",
+  "FlexibleTimeWindow": {
+    "Mode": "OFF"
+  },
+  "State": "ENABLED",
+  "ActionAfterCompletion": "NONE",
+  "Target": {
+    "Arn": "arn:aws:lambda:us-east-1:678080238350:function:airlabs-bronze-ingest",
+    "RoleArn": "arn:aws:iam::678080238350:role/service-role/Amazon_EventBridge_Scheduler_LAMBDA_22a2208742",
+    "Input": "{}",
+    "RetryPolicy": {
+      "MaximumEventAgeInSeconds": 86400,
+      "MaximumRetryAttempts": 0
+    }
+  }
+}
