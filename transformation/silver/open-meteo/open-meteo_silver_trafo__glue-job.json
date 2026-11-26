@@ -1,0 +1,70 @@
+{
+	"jobConfig": {
+		"name": "open-meteo_silver_trafo",
+		"description": "",
+		"role": "arn:aws:iam::678080238350:role/silver_open-meteo",
+		"command": "glueetl",
+		"version": "6.0",
+		"currentGlueVersion": "",
+		"runtime": null,
+		"workerType": "G.1X",
+		"numberOfWorkers": 10,
+		"maxCapacity": 10,
+		"jobRunQueuingEnabled": false,
+		"maxRetries": 0,
+		"timeout": 480,
+		"maxConcurrentRuns": 1,
+		"security": "none",
+		"scriptName": "open-meteo_silver_trafo.py",
+		"scriptLocation": "s3://aws-glue-assets-678080238350-us-east-1/scripts/",
+		"language": "python-3",
+		"spark": true,
+		"sparkConfiguration": "standard",
+		"jobParameters": [
+			{
+				"key": "--BRONZE_BUCKET",
+				"value": "hslu-dwdl-weather-flights-team3",
+				"existing": false
+			},
+			{
+				"key": "--SILVER_WAREHOUSE",
+				"value": "s3://hslu-dwdl-weather-flights-team3/silver/",
+				"existing": false
+			},
+			{
+				"key": "--conf",
+				"value": "spark.eventLog.rolling.enabled=true --conf spark.sql.catalog.glue_catalog.glue.skip-name-validation=true",
+				"existing": false
+			},
+			{
+				"key": "--datalake-formats",
+				"value": "iceberg",
+				"existing": false
+			}
+		],
+		"tags": [],
+		"jobMode": "DEVELOPER_MODE",
+		"createdOn": "2026-11-26T10:57:16.523Z",
+		"developerMode": true,
+		"connectionsList": [],
+		"temporaryDirectory": "s3://aws-glue-assets-678080238350-us-east-1/temporary/",
+		"logging": true,
+		"glueHiveMetastore": true,
+		"etlAutoTuning": true,
+		"metrics": true,
+		"observabilityMetrics": true,
+		"bookmark": "job-bookmark-disable",
+		"sparkPath": "s3://aws-glue-assets-678080238350-us-east-1/sparkHistoryLogs/",
+		"flexExecution": false,
+		"minFlexWorkers": null,
+		"sourceControlDetails": {
+			"Provider": "NONE",
+			"Repository": "",
+			"Branch": ""
+		},
+		"maintenanceWindow": null
+	},
+	"hasBeenSaved": false,
+	"usageProfileName": null,
+	"script": "\"\"\"\nGlue job (Glue 5.0, Spark): Open-Meteo \"current\" data, bronze -> silver.\n \nBronze layout (written by the ingestion Lambda):\n  s3://<BRONZE_BUCKET>/bronze/open-meteo/airport=<ICAO>/date=YYYY-MM-DD/hour=HH/open-meteo_<ICAO>_<ts>.json.gz\n \nSilver: Iceberg table, one row per airport and observation time (UTC).\nThe job is idempotent (MERGE), so a day can be processed any number of times.\n \nJob parameters:\n  --BRONZE_BUCKET       required\n  --SILVER_WAREHOUSE    required, e.g. s3://hslu-dwdl-weather-flights-team3/silver/\n                        (table data goes to <SILVER_WAREHOUSE>/open_meteo/)\n  --process_date        optional, YYYY-MM-DD (default: today UTC)\n  --lookback_days       optional, default 1 (= today + yesterday, catches the midnight run)\n  --datalake-formats    iceberg   (Glue setting, enables Iceberg)\n\"\"\"\nimport sys\nfrom datetime import datetime, timedelta, timezone\n \nfrom awsglue.context import GlueContext\nfrom awsglue.job import Job\nfrom awsglue.utils import getResolvedOptions\nfrom pyspark.conf import SparkConf\nfrom pyspark.context import SparkContext\nfrom pyspark.sql import Window\nfrom pyspark.sql import functions as F\nfrom pyspark.sql import types as T\n \n# --------------------------------------------------------------------------- params\nrequired = [\"JOB_NAME\", \"BRONZE_BUCKET\", \"SILVER_WAREHOUSE\"]\noptional = [o for o in [\"process_date\", \"lookback_days\"] if f\"--{o}\" in sys.argv]\nargs = getResolvedOptions(sys.argv, required + optional)\n \nprocess_date = (\n    datetime.strptime(args[\"process_date\"], \"%Y-%m-%d\").date()\n    if \"process_date\" in args\n    else datetime.now(timezone.utc).date()\n)\nlookback_days = int(args.get(\"lookback_days\", 1))\ndates = [(process_date - timedelta(days=i)).isoformat() for i in range(lookback_days + 1)]\n \nBRONZE_BASE = f\"s3://{args['BRONZE_BUCKET']}/bronze/open-meteo/\"\nCATALOG = \"glue_catalog\"\nDATABASE = \"wx_silver\"\nTABLE = f\"{CATALOG}.{DATABASE}.open_meteo_current\"\nTABLE_LOCATION = args[\"SILVER_WAREHOUSE\"].rstrip(\"/\") + \"/open_meteo\"\n \n# Units the silver columns are based on (Open-Meteo defaults).\nEXPECTED_UNITS = {\n    \"rain\": \"mm\", \"showers\": \"mm\", \"snowfall\": \"cm\", \"precipitation\": \"mm\",\n    \"visibility\": \"m\",\n    \"wind_speed_10m\": \"km/h\", \"wind_speed_80m\": \"km/h\",\n    \"wind_speed_120m\": \"km/h\", \"wind_speed_180m\": \"km/h\",\n    \"wind_gusts_10m\": \"km/h\",\n}\nMEASURES = [\n    \"rain\", \"showers\", \"snowfall\", \"precipitation\", \"visibility\",\n    \"wind_speed_10m\", \"wind_speed_80m\", \"wind_speed_120m\", \"wind_speed_180m\",\n    \"wind_direction_10m\", \"wind_direction_80m\", \"wind_direction_120m\", \"wind_direction_180m\",\n    \"wind_gusts_10m\",\n]\n \n# --------------------------------------------------------------------------- spark / iceberg\nconf = (\n    SparkConf()\n    .set(\"spark.sql.extensions\", \"org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions\")\n    .set(f\"spark.sql.catalog.{CATALOG}\", \"org.apache.iceberg.spark.SparkCatalog\")\n    .set(f\"spark.sql.catalog.{CATALOG}.warehouse\", args[\"SILVER_WAREHOUSE\"])\n    .set(f\"spark.sql.catalog.{CATALOG}.catalog-impl\", \"org.apache.iceberg.aws.glue.GlueCatalog\")\n    .set(f\"spark.sql.catalog.{CATALOG}.io-impl\", \"org.apache.iceberg.aws.s3.S3FileIO\")\n    # keep partition values (airport, date, hour) as strings\n    .set(\"spark.sql.sources.partitionColumnTypeInference.enabled\", \"false\")\n    # parse/display timestamps in UTC, independent of cluster defaults\n    .set(\"spark.sql.session.timeZone\", \"UTC\")\n)\nsc = SparkContext.getOrCreate(conf=conf)\nglue_context = GlueContext(sc)\nspark = glue_context.spark_session\njob = Job(glue_context)\njob.init(args[\"JOB_NAME\"], args)\nlog = glue_context.get_logger()\n \n# --------------------------------------------------------------------------- schema\n# Explicit schema: no costly inference, and stable types even if a value is null.\ncurrent_schema = T.StructType(\n    [T.StructField(\"time\", T.StringType()), T.StructField(\"interval\", T.IntegerType())]\n    + [T.StructField(m, T.DoubleType()) for m in MEASURES]\n)\nunits_schema = T.StructType(\n    [T.StructField(\"time\", T.StringType()), T.StructField(\"interval\", T.StringType())]\n    + [T.StructField(m, T.StringType()) for m in MEASURES]\n)\nbronze_schema = T.StructType([\n    T.StructField(\"latitude\", T.DoubleType()),\n    T.StructField(\"longitude\", T.DoubleType()),\n    T.StructField(\"elevation\", T.DoubleType()),\n    T.StructField(\"utc_offset_seconds\", T.IntegerType()),\n    T.StructField(\"current_units\", units_schema),\n    T.StructField(\"current\", current_schema),\n    T.StructField(\"_corrupt_record\", T.StringType()),\n    # partition columns from the S3 path\n    T.StructField(\"airport\", T.StringType()),\n    T.StructField(\"date\", T.StringType()),\n    T.StructField(\"hour\", T.StringType()),\n])\n \n# --------------------------------------------------------------------------- read bronze\ndef existing_paths(candidates):\n    \"\"\"Return only the glob paths that match at least one object in S3.\n    Spark fails with 'Path does not exist' if a glob matches nothing\n    (e.g. no data yet for yesterday on the very first day).\"\"\"\n    hadoop_conf = sc._jsc.hadoopConfiguration()\n    found = []\n    for p in candidates:\n        jpath = sc._jvm.org.apache.hadoop.fs.Path(p)\n        matches = jpath.getFileSystem(hadoop_conf).globStatus(jpath)\n        if matches is not None and len(matches) > 0:\n            found.append(p)\n    return found\n \n \ndef read_bronze(paths):\n    return (\n        spark.read\n        .option(\"basePath\", BRONZE_BASE)        # -> airport/date/hour become columns\n        .option(\"mode\", \"PERMISSIVE\")\n        .option(\"columnNameOfCorruptRecord\", \"_corrupt_record\")\n        .schema(bronze_schema)\n        .json(paths)                            # .json.gz is decompressed automatically\n        # _metadata.file_path is deterministic (unlike input_file_name()), required for MERGE\n        .withColumn(\"source_file\", F.col(\"_metadata.file_path\"))\n        .cache()\n    )\n \n \ndef process(raw):\n    # --------------------------------------------------------------------------- invalid records\n    # Corrupt files or responses without a \"current\" block are skipped and counted.\n    # The raw files stay in bronze, so they can be inspected later.\n    bad_count = raw.filter(F.col(\"_corrupt_record\").isNotNull() | F.col(\"current.time\").isNull()).count()\n    if bad_count:\n        log.warn(f\"{bad_count} invalid bronze records skipped\")\n \n    good = raw.filter(F.col(\"_corrupt_record\").isNull() & F.col(\"current.time\").isNotNull())\n \n    # Unit check: fail fast if Open-Meteo ever returns other units than expected.\n    for col, unit in EXPECTED_UNITS.items():\n        wrong = good.filter(F.col(f\"current_units.{col}\") != unit).limit(1).count()\n        if wrong:\n            raise ValueError(f\"Unexpected unit for {col}, expected '{unit}'\")\n \n    # --------------------------------------------------------------------------- transform\n    # Without a timezone parameter Open-Meteo returns times in GMT -> treat as UTC.\n    ingestion_ts = F.to_timestamp(\n        F.regexp_extract(\"source_file\", r\"_(\\d{8}T\\d{6})Z\\.json\\.gz$\", 1), \"yyyyMMdd'T'HHmmss\"\n    )\n \n    silver = good.select(\n        F.upper(\"airport\").alias(\"airport_icao\"),\n        F.to_timestamp(\"current.time\", \"yyyy-MM-dd'T'HH:mm\").alias(\"observation_ts\"),\n        F.col(\"current.interval\").alias(\"interval_s\"),\n        *[F.col(f\"current.{m}\").alias(m) for m in MEASURES],\n        F.col(\"latitude\").alias(\"grid_latitude\"),      # coordinates of the model grid cell\n        F.col(\"longitude\").alias(\"grid_longitude\"),\n        F.col(\"elevation\").alias(\"grid_elevation_m\"),\n        ingestion_ts.alias(\"ingestion_ts\"),\n        F.col(\"source_file\"),\n    ).withColumn(\"processed_at\", F.current_timestamp())\n \n    # Dedup: same airport + observation time can be fetched several times\n    # (Lambda retries, manual reruns). Keep the most recent ingestion.\n    w = Window.partitionBy(\"airport_icao\", \"observation_ts\").orderBy(F.col(\"ingestion_ts\").desc_nulls_last())\n    silver = silver.withColumn(\"_rn\", F.row_number().over(w)).filter(\"_rn = 1\").drop(\"_rn\")\n \n    # Materialize the result once before the MERGE (deterministic source,\n    # and the Bronze files are not read a second time during the MERGE).\n    silver = silver.localCheckpoint(eager=True)\n \n    # --------------------------------------------------------------------------- write silver\n    # Database wx_silver already exists in the Glue Data Catalog.\n    measure_ddl = \",\\n    \".join(f\"{m} DOUBLE\" for m in MEASURES)\n    spark.sql(f\"\"\"\n    CREATE TABLE IF NOT EXISTS {TABLE} (\n        airport_icao      STRING,\n        observation_ts    TIMESTAMP,\n        interval_s        INT,\n        {measure_ddl},\n        grid_latitude     DOUBLE,\n        grid_longitude    DOUBLE,\n        grid_elevation_m  DOUBLE,\n        ingestion_ts      TIMESTAMP,\n        source_file       STRING,\n        processed_at      TIMESTAMP\n    )\n    USING iceberg\n    PARTITIONED BY (days(observation_ts))\n    LOCATION '{TABLE_LOCATION}'\n    TBLPROPERTIES ('format-version' = '2', 'write.parquet.compression-codec' = 'zstd')\n    \"\"\")\n \n    silver.createOrReplaceTempView(\"updates\")\n    spark.sql(f\"\"\"\n    MERGE INTO {TABLE} t\n    USING updates s\n    ON  t.airport_icao = s.airport_icao\n    AND t.observation_ts = s.observation_ts\n    WHEN MATCHED AND s.ingestion_ts > t.ingestion_ts THEN UPDATE SET *\n    WHEN NOT MATCHED THEN INSERT *\n    \"\"\")\n \n    log.info(f\"Merged {silver.count()} rows into {TABLE} for dates {dates}\")\n \n# --------------------------------------------------------------------------- main\ncandidates = [f\"{BRONZE_BASE}airport=*/date={d}/\" for d in dates]\npaths = existing_paths(candidates)\nlog.info(f\"Bronze paths with data: {paths} (checked: {candidates})\")\n \nif not paths:\n    log.warn(f\"No bronze data for {dates}, nothing to do.\")\nelse:\n    raw = read_bronze(paths)\n    if raw.rdd.isEmpty():\n        log.warn(f\"Bronze files for {dates} are empty, nothing to do.\")\n    else:\n        process(raw)\n    raw.unpersist()\n \njob.commit()\n "
+}
