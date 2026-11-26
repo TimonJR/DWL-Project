@@ -128,7 +128,8 @@ def read_bronze(paths):
         .option("columnNameOfCorruptRecord", "_corrupt_record")
         .schema(bronze_schema)
         .json(paths)                            # .json.gz is decompressed automatically
-        .withColumn("source_file", F.input_file_name())
+        # _metadata.file_path is deterministic (unlike input_file_name()), required for MERGE
+        .withColumn("source_file", F.col("_metadata.file_path"))
         .cache()
     )
  
@@ -171,6 +172,10 @@ def process(raw):
     # (Lambda retries, manual reruns). Keep the most recent ingestion.
     w = Window.partitionBy("airport_icao", "observation_ts").orderBy(F.col("ingestion_ts").desc_nulls_last())
     silver = silver.withColumn("_rn", F.row_number().over(w)).filter("_rn = 1").drop("_rn")
+ 
+    # Materialize the result once before the MERGE (deterministic source,
+    # and the Bronze files are not read a second time during the MERGE).
+    silver = silver.localCheckpoint(eager=True)
  
     # --------------------------------------------------------------------------- write silver
     # Database wx_silver already exists in the Glue Data Catalog.
