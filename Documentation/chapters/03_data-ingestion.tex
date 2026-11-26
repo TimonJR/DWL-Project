@@ -2,6 +2,33 @@
 \chapter{\label{chap:di}Data Ingestion}%
 
 \section{\label{sec:di_ds}Data Source Documentation}
+\subsection{Open-Meteo}
+Open-Meteo is a dynamic source providing modelled weather data for any
+coordinate. We call \texttt{GET /v1/forecast} with the airport coordinates and
+a \texttt{current} block (precipitation, rain, showers, snowfall, visibility,
+wind speed and direction at 10--180\,m, gusts). No API key is required; the
+free tier is limited to non-commercial use and 10\,000 calls per day
+(CC~BY~4.0). With one call per airport and hour we need 72 calls per day.
+Responses are small single objects, so no pagination is needed.
+
+\begin{itemize}
+  \item \textbf{Endpoint:} \texttt{GET https://api.open-meteo.com/v1/forecast}
+  with the query parameters \texttt{latitude}, \texttt{longitude} and
+  \texttt{current}. The \texttt{current} block returns the latest modelled
+  values for the requested variables in a single JSON object, so one request
+  per airport is sufficient.
+  \item \textbf{Authentication:} none. The free API requires no API key and no
+  registration.
+  \item \textbf{Rate limits and licence:} The free API may only be used for
+  non-commercial purposes and is limited to fewer than 10\,000 calls per day,
+  5\,000 per hour and 600 per minute. The data is published under CC~BY~4.0,
+  which requires attribution in the dashboards. With three active airports and
+  one call per airport and hour, the pipeline needs 72 calls per day, far
+  below the limit. Even all six airports in the configuration would only need
+  144 calls per day.
+  \item \textbf{Pagination:} not applicable. Each response is a small JSON
+  object (well under 1\,kB) for a single coordinate.
+\end{itemize}
 
 \begin{itemize}
 \item Clear identification of each source (dynamic vs static).
@@ -11,6 +38,17 @@
 \end{itemize}
 
 \section{\label{sec:di_etl}Pipeline Design}
+
+% -> \section{Pipeline Design}
+\subsection{Open-Meteo Pipeline}
+A Python AWS Lambda (\texttt{ingestion/om\_api\_lambda.py}), triggered hourly
+by Amazon EventBridge Scheduler, reads the active airports from
+\texttt{config/airports.yaml}, requests the weather for each and stores the raw
+response gzip-compressed in S3 under
+\texttt{bronze/open-meteo/airport=<ICAO>/date=<YYYY-MM-DD>/hour=<HH>/}.
+Its IAM policy only allows \texttt{s3:PutObject} on this prefix.
+
+
 \begin{itemize}
     \item Architecture of the ingestion process (batch, hybrid).
 \item Tools/technologies used (e.g., Glue, Lambda, etc).
@@ -19,6 +57,16 @@
 \end{itemize}
 
 \section{\label{sec:di_etl}Data Capture \& Handling}
+
+% -> \section{Data Capture & Handling}
+\subsection{Open-Meteo: Capture and Handling}
+Each request is retried up to three times with exponential backoff (2\,s,
+4\,s). Failures are logged per airport to CloudWatch without stopping the
+others; the run only fails if no airport could be stored. Raw JSON is stored
+unchanged (schema on read), so new fields do not break ingestion. File names
+contain the ingestion timestamp, so nothing is overwritten; possible duplicates
+per airport and hour are removed in the silver layer.
+
 \begin{itemize}
 
 \item Handling of schema evolution (e.g., column changes).
