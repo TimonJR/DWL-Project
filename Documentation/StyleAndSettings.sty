@@ -64,6 +64,12 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \usepackage[pdfauthor={Author},pdftitle={Title},pdfsubject={Bachelor Thesis/Semester Project/Master Thesis},pdfkeywords={keyword1, keyword2, keyword3},pdfproducer={Overleaf},pdfcreator={Author},linktocpage=true,linkcolor=lightblue,colorlinks=true,citecolor=lightblue,urlcolor=lightblue,bookmarks=false,hypertexnames=true,pdfpagelayout=SinglePage]{hyperref}
 
+
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+
 \addbibresource{./chapters/references.bib}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -94,6 +100,8 @@
 \pagestyle{fancy}
 \renewcommand{\sectionmark}[1]{\markright{#1}}
 \renewcommand{\subsectionmark}[1]{}
+
+
 
 % Headers and footers
 \fancypagestyle{plain}{

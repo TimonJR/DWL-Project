@@ -1,41 +1,536 @@
 \cleardoublepage%
 \chapter{\label{chap:dt}Data Transformation}%
 
+All transformations run as AWS Glue Spark jobs. They follow the medallion
+architecture: one job per source cleans the raw data of the bronze layer into
+the silver layer, and three jobs build the star schema of the gold layer from
+it (Table~\ref{tab:dt_jobs}).
+
+\begin{table}[h]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.3cm} l >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Job} & \textbf{Layer} & \textbf{Output} \\
+\midrule
+\texttt{adsb-positions-silver} & bronze $\rightarrow$ silver & \texttt{adsb\_positions} \\
+\texttt{airlabs-bronze-to-silver} & bronze $\rightarrow$ silver & \texttt{airlabs\_flight\_schedules}, \texttt{airlabs\_ingestion\_quality} \\
+\missing{name} (Open-Meteo) & bronze $\rightarrow$ silver & \texttt{open\_meteo\_current} (Apache Iceberg) \\
+\texttt{gold-dimensions} & $\rightarrow$ gold & \texttt{dim\_time}, \texttt{dim\_weather}, \texttt{dim\_airport}, \texttt{dim\_aircraft} \\
+\texttt{gold-fact-flight} & silver $\rightarrow$ gold & \texttt{fact\_flight} \\
+\texttt{gold-fact-airport-hour} & silver, gold $\rightarrow$ gold & \texttt{fact\_airport\_hour} \\
+\bottomrule
+\end{tabularx}
+\caption{Transformation jobs and their output tables}
+\label{tab:dt_jobs}
+\end{table}
+
+The gold jobs depend on each other and run in this order:
+\texttt{gold-dimensions}, then \texttt{gold-fact-flight}, then
+\texttt{gold-fact-airport-hour}, which reads \texttt{fact\_flight}.
+\missing{schedule or Glue workflow of the AirLabs, Open-Meteo and gold jobs}.
+
+% ===========================================================================
 \section{\label{sec:ds_tl}Transformation Logic}
+% ===========================================================================
 
+\subsection{Flow of the transformation pipelines}
+
+Figure~\ref{fig:dt_flow} shows from which tables each table is derived.
+
+\begin{figure}[h]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  t/.style={draw, rounded corners=2pt, align=center, minimum width=3.1cm,
+            minimum height=0.65cm, inner sep=2pt},
+  br/.style={t, fill=orange!20},
+  si/.style={t, fill=gray!15},
+  gd/.style={t, fill=yellow!25},
+  gf/.style={t, fill=blue!12},
+  arr/.style={-{Stealth[length=1.6mm]}, semithick, gray!70!black},
+  hd/.style={font=\sffamily\small\bfseries}
+]
+\node[hd] at (0, 5.2) {Bronze};
+\node[hd] at (4.4, 5.2) {Silver};
+\node[hd] at (11.4, 5.2) {Gold};
+
+\node[br] (b_adsb) at (0, 4.2) {adsb\_lol};
+\node[br] (b_air)  at (0, 2.4) {airlabs};
+\node[br] (b_met)  at (0, 0.6) {open-meteo};
+\node[br] (b_oa)   at (0,-2.1) {ourairports};
+
+\node[si] (s_adsb) at (4.4, 4.2) {adsb\_positions};
+\node[si] (s_sch)  at (4.4, 2.9) {airlabs\_flight\_schedules};
+\node[si] (s_q)    at (4.4, 1.9) {airlabs\_ingestion\_quality};
+\node[si] (s_met)  at (4.4, 0.6) {open\_meteo\_current\\(Iceberg)};
+
+\node[gf] (f_fl) at (8.8, 3.4) {fact\_flight};
+\node[gf] (f_ah) at (13.0, 1.7) {fact\_airport\_hour};
+
+\node[gd] (d_air) at (8.0,-0.9) {dim\_aircraft};
+\node[gd] (d_ap)  at (11.4,-0.9) {dim\_airport};
+\node[gd] (d_w)   at (14.8,-0.9) {dim\_weather};
+\node[gd] (d_t)   at (14.8,-2.1) {dim\_time};
+
+\draw[arr] (b_adsb) -- (s_adsb);
+\draw[arr] (b_air.east) -- (s_sch.west);
+\draw[arr] (b_air.east) -- (s_q.west);
+\draw[arr] (b_met) -- (s_met);
+\draw[arr] (b_oa.east) -| (d_ap.south);
+
+\draw[arr] (s_adsb.east) -- (f_fl.west);
+\draw[arr] (s_sch.east) -- (f_fl.west);
+\draw[arr] (s_met.east) -- (f_fl.south west);
+\draw[arr] (s_adsb.east) -- (f_ah.north west);
+\draw[arr] (s_q.east) -- (f_ah.west);
+\draw[arr] (s_met.east) -- (f_ah.south west);
+\draw[arr] (s_adsb.east) -- ++(0.35,0) |- (d_air.west);
+
+\draw[arr] (d_ap.north) -- (f_fl.south);
+\draw[arr] (d_ap.north) -- (f_ah.south);
+\draw[arr] (d_w.north) -- (f_ah.south east);
+\draw[arr] (f_fl.east) -- (f_ah.north);
+\end{tikzpicture}%
+}
+\caption{Data flow from the bronze to the gold layer. \texttt{dim\_time} is
+generated and has no input table.}
+\label{fig:dt_flow}
+\end{figure}
+
+\subsection{Bronze to silver}
+
+\subsubsection*{adsb.lol $\rightarrow$ \texttt{adsb\_positions}}
+The job runs daily at 03:30~UTC for the previous day.
+\begin{enumerate}
+  \item \textbf{Read:} all gzip-compressed JSON responses of the day, from all
+  airports and hours, with an explicit schema that contains only the required
+  fields.
+  \item \textbf{Flatten:} each response contains an array \texttt{ac} with one
+  entry per aircraft; \texttt{explode} turns it into one row per aircraft and
+  poll.
+  \item \textbf{Enrich:} airport and ingestion time are taken from the bronze
+  file path; poll time and observation time are converted to UTC timestamps.
+  \item \textbf{Filter} rows without position, ground vehicles and outdated
+  positions (Section~\ref{sec:ds_dc}).
+  \item \textbf{Deduplicate} on aircraft and observation time.
+  \item \textbf{Write:} the data of the day is deleted and written again as
+  Parquet, partitioned by date and airport, and registered in the Glue Data
+  Catalog.
+\end{enumerate}
+
+\subsubsection*{AirLabs $\rightarrow$ \texttt{airlabs\_flight\_schedules} and \texttt{airlabs\_ingestion\_quality}}
+Each AirLabs ingestion run writes a manifest that lists its queries. The job
+processes all runs of the last three days that have not been processed yet;
+after a run has been processed, a marker file with a short summary is written
+to \texttt{silver/\_processed/airlabs/}.
+\begin{enumerate}
+  \item \textbf{Read:} all result pages of a run, with an explicit schema in
+  which every field is read as text and typed afterwards.
+  \item \textbf{Flatten:} the array \texttt{response} of each page becomes one
+  row per flight; airport, direction (departure or arrival), run and snapshot
+  time are added from the file path and the manifest.
+  \item \textbf{Deduplicate within a run:} exact repeats are removed. If the
+  same flight was returned by two queries of the same run (airport query and
+  airline query), the later one is kept. Snapshots of different runs are
+  never merged, so the history of a flight is preserved.
+  \item \textbf{Type and standardise:} times are parsed as UTC timestamps,
+  delays and duration are converted to whole minutes, and status values are
+  normalised (e.g.\ \texttt{en-route} $\rightarrow$ \texttt{active},
+  \texttt{canceled} $\rightarrow$ \texttt{cancelled}).
+  \item \textbf{Derive} the columns of the airport operation: scheduled time
+  and delay of the monitored airport (departure or arrival time depending on
+  the direction), operation date and hour, a flag for delays of 15~minutes or
+  more, a codeshare flag and the number of the operating flight.
+  \item \textbf{Validate:} each record is classified as \texttt{valid},
+  \texttt{incomplete} or \texttt{invalid}, and the reasons are stored
+  (Section~\ref{sec:ds_dc}).
+  \item \textbf{Ingestion quality:} one row per airport and direction of a
+  run, with the number of records retrieved and reported by the API, the
+  requests used and whether the result may be incomplete
+  (Section~\ref{sec:ds_dq}).
+  \item \textbf{Write:} both tables are appended as Parquet and registered in
+  the catalog; flights are partitioned by airport and operation date, quality
+  rows by snapshot date.
+\end{enumerate}
+
+\subsubsection*{Open-Meteo $\rightarrow$ \texttt{open\_meteo\_current}}
+The ingestion stores the \texttt{current} block of the Open-Meteo response
+(precipitation, rain, showers, snowfall, visibility, wind speed and direction
+at several heights, gusts). The job processes the current and the previous
+day, so that runs around midnight are not missed.
+\begin{enumerate}
+  \item \textbf{Read} with an explicit schema; corrupt files and responses
+  without a \texttt{current} block are skipped and counted.
+  \item \textbf{Check units:} the job stops if a unit differs from the expected
+  one (e.g.\ precipitation in mm, wind in km/h).
+  \item \textbf{Transform:} one row per airport and observation time (UTC),
+  with the measures, the coordinates of the model grid cell and lineage
+  columns (source file, ingestion time, processing time).
+  \item \textbf{Deduplicate:} if the same observation was retrieved several
+  times, the newest retrieval is kept.
+  \item \textbf{Write:} the rows are merged (\texttt{MERGE INTO}) into an
+  Apache Iceberg table partitioned by day: new observations are inserted, and
+  existing ones are only replaced by a newer retrieval.
+\end{enumerate}
+
+\subsection{Gold: dimensions (\texttt{gold-dimensions})}
+
+All dimensions are rebuilt completely on every run, since they are small and
+change rarely. Every dimension contains a row with key \texttt{-1}
+(``unknown''), so that every fact row can reference a dimension row even if a
+value is missing.
 
 \begin{itemize}
-
-\item Step-by-step description of transformations (joins, aggregations, filtering, enrichment).
-\item Flow diagrams showing transformation pipelines.
-
+  \item \textbf{\texttt{dim\_time}} is generated, one row per UTC hour from
+  1~January~2026 to 31~December~2027. The key \texttt{time\_key} is the hour
+  as number \texttt{yyyyMMddHH} (e.g.\ \texttt{2026110611}). Derived
+  attributes: date, year, quarter, month, week, day, weekday (Monday~=~1),
+  hour, weekend flag and season.
+  \item \textbf{\texttt{dim\_weather}} lists the 28 WMO weather codes defined
+  by Open-Meteo with description, weather class and severity (none, light,
+  moderate, severe). Classes: clear (codes 0--3), fog (45, 48), rain (51--67,
+  80--82, including drizzle, freezing rain and showers), snow (71--77, 85, 86)
+  and thunderstorm (95--99). Four further keys (1001--1004) describe classes
+  derived from measurements: clear, fog, rain and snow. The flag
+  \texttt{is\_adverse\_weather} is true for all classes except clear.
+  \item \textbf{\texttt{dim\_airport}} is built from the newest OurAirports
+  snapshot: all airports that are not closed and have an IATA code (so that
+  origin and destination airports of AirLabs flights can be referenced), plus
+  the monitored airports. The ICAO code is taken from the ICAO field, or, if
+  empty, from the GPS code or identifier. The runway table is aggregated to
+  the number of open, paved runways of at least 3,000~ft and the longest
+  runway; country names are joined from the country table. Tier, monitoring
+  radius, activity flag and time zone are added for the monitored airports.
+  The key is the CRC32 checksum of the ICAO code, which stays stable regardless
+  of the load order.
+  \item \textbf{\texttt{dim\_aircraft}} contains one row per aircraft seen by
+  ADS-B. The key is the ICAO 24-bit address (\texttt{hex}); registration, type
+  and category are the latest non-empty values observed.
 \end{itemize}
 
+\subsection{Gold: weather per airport and hour}
+
+Both fact jobs read the Open-Meteo silver data in the same way: through
+Iceberg if available, otherwise directly from its Parquet files, keeping only
+the newest version of each record. Several observations within one hour are
+combined: precipitation is summed, the maximum gust is kept, and the other
+values are taken from the newest observation of the hour.
+
+The weather key is the WMO weather code if the source provides one. The
+current Open-Meteo ingestion does not request the weather code, so the class
+is derived from the measurements: snowfall $\rightarrow$ snow (1004),
+precipitation $\rightarrow$ rain (1003), visibility below 1~km $\rightarrow$
+fog (1002), otherwise clear (1001). Thunderstorms cannot be identified this
+way (Section~\ref{sec:ds_dc}).
+
+\subsection{Gold: \texttt{fact\_flight} (\texttt{gold-fact-flight})}
+
+Grain: one flight operation (departure or arrival) at a monitored airport, in
+its latest known state.
+\begin{enumerate}
+  \item \textbf{Filter:} records with data quality status \texttt{invalid} are
+  removed.
+  \item \textbf{Latest snapshot:} a window function keeps the newest snapshot
+  per airport, direction, flight number and scheduled departure.
+  \item \textbf{Merge codeshares:} one aircraft movement can appear under
+  several marketing flight numbers. All numbers of one operating flight are
+  merged into one row; the operating carrier's own record is preferred, then
+  the newest information.
+  \item \textbf{Look up keys:} airport key via the IATA code in
+  \texttt{dim\_airport} (\texttt{-1} if unknown); origin and destination ICAO
+  codes via \texttt{dim\_airport}; \texttt{time\_key} from the scheduled time;
+  \texttt{weather\_key} from the weather of the monitored airport in the
+  scheduled hour.
+  \item \textbf{Link to ADS-B:} AirLabs provides no aircraft identity. A flight
+  is linked to an aircraft in \texttt{dim\_aircraft} if the ADS-B callsign
+  equals the ICAO flight number at the same airport within $\pm$2~hours of the
+  scheduled time; the aircraft with the most matching positions is chosen.
+  \item \textbf{Output:} scheduled, estimated and actual time, delay, duration
+  and status per flight, with a key \texttt{flight\_key} (hash of the
+  operating flight's identity).
+\end{enumerate}
+
+\subsection{Gold: \texttt{fact\_airport\_hour} (\texttt{gold-fact-airport-hour})}
+
+Grain: one monitored, active airport and one UTC hour.
+\begin{enumerate}
+  \item \textbf{Hour spine:} every active airport is combined with every
+  completed hour between the first and the last hour found in any source. This
+  guarantees one row per airport and hour, including hours without data.
+  \item \textbf{ADS-B aggregation:} per airport and hour, the number of polls,
+  the distinct aircraft within the polling radius (\texttt{unique\_aircraft})
+  and the distinct aircraft at low level (\texttt{low\_altitude\_aircraft}):
+  on the ground, or within 5~NM and below field elevation plus 3,000~ft. Low
+  level aircraft serve as proxy for take-offs and landings; the full count
+  includes overflights.
+  \item \textbf{AirLabs aggregation:} from \texttt{fact\_flight}, per airport
+  and scheduled hour: arrivals, departures, flights delayed by 15~minutes or
+  more, average delay and share of delayed flights (among flights with a known
+  delay).
+  \item \textbf{AirLabs coverage:} an hour counts as covered if an ingestion
+  run took place between 10~hours before and 1~hour after it, since AirLabs
+  schedules reach about 10~hours ahead. Covered hours without flights get 0;
+  uncovered hours stay \texttt{NULL}.
+  \item \textbf{Weather:} the hourly weather of the airport is joined, together
+  with its weather class.
+  \item \textbf{Baseline (RQ1):} the median number of low level aircraft of the
+  same airport, local weekday and local hour (Europe/Zurich) over all clear
+  hours with ADS-B data. \texttt{activity\_change\_pct} is the relative
+  difference between the observed value and this baseline.
+\end{enumerate}
+
+% ===========================================================================
 \section{\label{sec:ds_dc}Data Cleaning \& Preparation}
+% ===========================================================================
 
+\subsection{Missing values}
 
 \begin{itemize}
-    \item Techniques for handling missing values, outliers, duplicates.
-\item Assumptions made in imputation or filtering.
-\item Standardization (units, formats, types).
+  \item \textbf{\texttt{NULL} means unknown, 0 means none:} missing values are
+  never replaced by 0. Unknown delays stay \texttt{NULL} from the silver layer
+  on, and averages are calculated over known delays only. In
+  \texttt{fact\_airport\_hour}, ADS-B columns are \texttt{NULL} if no poll took
+  place in that hour, and flight columns are \texttt{NULL} if no AirLabs run
+  covered the hour; 0 is only used when a source covered the hour and observed
+  nothing.
+  \item \textbf{Unknown dimension members:} missing references are mapped to
+  the key \texttt{-1} (unknown airport, aircraft or weather) instead of being
+  dropped, so no fact row is lost.
+  \item \textbf{Derived weather class:} without a weather code, the class is
+  derived from precipitation, snowfall and visibility.
+  \item \textbf{Empty strings} (e.g.\ in OurAirports fields, ADS-B callsigns,
+  AirLabs status) are converted to \texttt{NULL}.
+  \item \textbf{Missing columns:} if an optional column is missing in a source,
+  it is added with \texttt{NULL} values, so a job does not fail because of a
+  missing field.
+\end{itemize}
+No values are imputed.
 
+\subsection{Outliers and implausible records}
+
+No statistical outlier detection is applied. Instead, records that are
+implausible by definition are filtered or flagged:
+\begin{itemize}
+  \item \textbf{ADS-B:} positions without coordinates, positions older than
+  60~seconds at poll time, and ground vehicles (emitter category C) are
+  removed.
+  \item \textbf{AirLabs:} a record is \texttt{invalid} if it has no flight
+  number, no scheduled time or an unreadable time, an invalid airport code, an
+  airport that does not match the queried one, an arrival before the
+  departure, or a delay of more than 24~hours or more than 2~hours early. It
+  is \texttt{incomplete} if the origin or destination airport, the other
+  scheduled time or the status is missing. Invalid records stay in the silver
+  layer with their reasons but are excluded from the gold layer; incomplete
+  records are used.
+  \item \textbf{Open-Meteo:} corrupt responses and responses without
+  measurements are skipped and counted.
+  \item \textbf{OurAirports:} closed airports, closed runways, helicopter pads,
+  unpaved runways and runways shorter than 3,000~ft are excluded from the
+  runway count.
 \end{itemize}
 
+\subsection{Duplicates}
 
+\begin{itemize}
+  \item \textbf{ADS-B:} the same position can appear in two consecutive polls;
+  duplicates are removed on aircraft and observation time.
+  \item \textbf{AirLabs:} within a run, repeated records are removed. Across
+  runs, all snapshots are kept in silver; gold keeps the newest snapshot per
+  flight and merges codeshare records into one row per operating flight.
+  \item \textbf{Open-Meteo:} one row per airport and observation time; the
+  merge keeps the newest retrieval.
+  \item \textbf{OurAirports:} airports are deduplicated on the ICAO code.
+  \item \textbf{Key checks:} every gold job checks its keys before writing and
+  stops with an error if a key occurs more than once.
+\end{itemize}
+
+\subsection{Assumptions in filtering}
+
+\begin{itemize}
+  \item An aircraft on the ground, or within 5~NM and below field elevation
+  plus 3,000~ft, is taking off, landing or taxiing at the monitored airport.
+  The barometric altitude refers to standard pressure and can deviate from the
+  true altitude by a few hundred feet; the generous threshold absorbs this.
+  \item A delay of 15~minutes or more counts as delayed; delays of more than
+  24~hours or more than 2~hours early are implausible.
+  \item An AirLabs run covers about 10~hours ahead of its time.
+  \item Weather is assigned to a flight by the scheduled hour, not the actual
+  hour.
+  \item Callsign matching only works for airlines whose callsign equals the
+  ICAO flight number (e.g.\ \texttt{SWR123}); alphanumeric callsigns such as
+  \texttt{SWR28M} are not linked.
+  \item Without a weather code, any precipitation counts as rain or snow and
+  visibility below 1~km as fog. Thunderstorms cannot be derived from these
+  measures.
+\end{itemize}
+
+\subsection{Standardisation}
+
+\begin{itemize}
+  \item \textbf{Time:} all timestamps and Spark sessions are in UTC; AirLabs
+  and Open-Meteo times are requested and parsed as UTC. Local time
+  (Europe/Zurich) is only derived for the baseline.
+  \item \textbf{Units:} feet for altitude and elevation, knots for speed, feet
+  per minute for vertical rate, nautical miles for distances, minutes for
+  delays and durations, millimetres for precipitation, centimetres for
+  snowfall, metres for visibility, km/h for wind and degrees for directions.
+  Units are part of the column names where they are not obvious (e.g.\
+  \texttt{alt\_baro\_ft}, \texttt{delay\_minutes}, \texttt{rain\_mm}).
+  \item \textbf{Codes:} ICAO and IATA codes and callsigns in upper case,
+  aircraft addresses (\texttt{hex}) and status values in lower case, text
+  values trimmed. AirLabs identifies airports by IATA code; it is mapped to
+  the ICAO code, which identifies airports throughout the data lake.
+  \item \textbf{Types:} all columns are cast explicitly. In the gold jobs,
+  ANSI mode is switched off (it is on by default in Spark~4), so that an
+  invalid value becomes \texttt{NULL} instead of stopping the job.
+  \item \textbf{Names:} snake\_case column names; source-specific names are
+  mapped to common names in gold (e.g.\ \texttt{rain} $\rightarrow$
+  \texttt{rain\_mm}).
+\end{itemize}
+
+% ===========================================================================
 \section{\label{sec:ds_dq}Data Quality \& Validation}
+% ===========================================================================
 
+\subsection{Validation built into the jobs}
 
 \begin{itemize}
-\item Analysis for accuracy, consistency, completeness, timeliness.
-\item Monitoring of data drift or anomalies
+  \item \textbf{Record-level validation:} AirLabs records carry a quality
+  status (\texttt{valid}, \texttt{incomplete}, \texttt{invalid}) and the list
+  of detected issues, so the reasons can be analysed in Athena.
+  \item \textbf{Ingestion completeness:} the table
+  \texttt{airlabs\_ingestion\_quality} compares, per airport, direction and
+  run, the records retrieved with the total reported by the API, and records
+  the requests used, whether the query had to be split by airline, airlines
+  that still hit the result limit, and whether the request budget was
+  exhausted. Runs that may be incomplete are flagged.
+  \item \textbf{Run summaries:} for each processed AirLabs run, the number of
+  bronze files, bronze and silver rows, removed duplicates and records per
+  quality status are stored.
+  \item \textbf{Unit check:} the Open-Meteo job stops if the API returns
+  unexpected units.
+  \item \textbf{Key uniqueness:} each gold job stops with an error if a
+  dimension or fact key is not unique.
+  \item \textbf{Design check:} the gold jobs can run in check mode
+  (\texttt{--DRY\_RUN true}). They then show every intermediate step, compare
+  the result columns and types with the star schema design, and write nothing.
+  \item \textbf{Completeness counts:} the jobs log, per airport, the number of
+  ADS-B polls (about 720 expected per day), the hours with ADS-B, AirLabs and
+  weather data, and the number of flights with a known delay, without weather,
+  and linked to an ADS-B aircraft.
 \end{itemize}
 
-
-\section{\label{sec:ds_sr}Scalability \& Reusability}
-
+\subsection{Quality dimensions}
 
 \begin{itemize}
-\item Reusability of transformation scripts.
-\item Modularity of pipelines.
+  \item \textbf{Accuracy:} ADS-B coverage depends on volunteer receivers, and
+  low-altitude reception can be incomplete at smaller airports. Barometric
+  altitudes deviate from true altitudes depending on air pressure. Weather
+  values are model data for a grid cell, not measurements at the airport.
+  Implausible AirLabs delays are flagged as invalid.
+  \item \textbf{Consistency:} all fact rows reference existing dimension rows
+  (unknown members with key \texttt{-1}); both fact tables use the same time
+  key, and all times are UTC. Units of the weather data are checked on every
+  run.
+  \item \textbf{Completeness:} the hour spine makes missing data visible as
+  \texttt{NULL} instead of hiding missing hours; for AirLabs, the ingestion
+  quality table shows whether a query returned all results.
+  \missing{results: share of hours with ADS-B, AirLabs and weather data per
+  airport; share of valid / incomplete / invalid AirLabs records}.
+  \item \textbf{Timeliness:} ADS-B data is collected every 2~minutes and its
+  silver table is updated daily for the previous day. AirLabs runs are
+  processed incrementally, and runs of the last three days are picked up if
+  they were missed. \missing{update frequency of the Open-Meteo and gold jobs}.
+\end{itemize}
 
+As an example, the silver table \texttt{adsb\_positions} for
+6~November~2026 contains 7,697 positions of 790 aircraft for Zurich, 3,408
+positions of 640 aircraft for Geneva and 1,121 positions of 373 aircraft for
+Bern. The high number of aircraft at Bern compared with its traffic showed that
+most aircraft in the polling radius are overflights; this led to the separate
+low-level count.
+
+\subsection{Monitoring of data drift and anomalies}
+
+There is no automated detection of data drift. Anomalies are detected through
+the counts and summaries that every job logs in CloudWatch or stores in S3
+(e.g.\ fewer polls per day than expected, potentially incomplete AirLabs runs,
+skipped Open-Meteo records) and through checks in Athena. Changes in the
+structure of the APIs are caught by the explicit schemas and the unit check.
+\missing{alarms or regular checks, if any}.
+
+% ===========================================================================
+\section{\label{sec:ds_sr}Scalability \& Reusability}
+% ===========================================================================
+
+\subsection{Reusability of transformation scripts}
+
+\begin{itemize}
+  \item \textbf{Parameters instead of fixed values:} bucket, catalog database,
+  processing date, look-back period, weather source and check mode are job
+  parameters with defaults, so the same script runs in another bucket, for
+  another day or as a dry run.
+  \item \textbf{Robust against missing inputs:} if an optional source (e.g.\
+  ADS-B or weather) is missing, the gold jobs continue with \texttt{NULL}
+  values instead of failing.
+  \item \textbf{Idempotent:} re-running a job does not create duplicates. The
+  ADS-B silver job replaces the processed day, the Open-Meteo job merges, the
+  AirLabs job skips runs that are already marked as processed, and the gold
+  jobs rebuild their tables completely.
+  \item \textbf{Airport configuration:} the monitored airports are defined in
+  \texttt{config/airports.yaml}; adding an airport there extends ingestion
+  without code changes.
+\end{itemize}
+
+\subsection{Modularity of pipelines}
+
+\begin{itemize}
+  \item One job per source and layer: a source can be changed or replaced
+  (as OpenSky was replaced by adsb.lol) without affecting the other pipelines.
+  \item Each job writes only its own tables; jobs communicate only through
+  tables in S3 and the catalog.
+  \item The gold layer is split into dimensions and facts, which can be run
+  and tested separately.
+\end{itemize}
+
+\subsection{Scalability}
+
+\begin{itemize}
+  \item Spark distributes the work across workers; more airports or a longer
+  period require more workers, not code changes. Small dimension tables are
+  broadcast to all workers in joins.
+  \item The silver layer is processed incrementally (per day or per ingestion
+  run). The gold tables are currently rebuilt completely on every run, which
+  is fast for a few months of data; for longer periods they should be
+  partitioned and updated incrementally.
+  \item Apache Iceberg (Open-Meteo) supports updates through
+  \texttt{MERGE} and keeps snapshots of the table, which plain Parquet tables
+  do not.
+\end{itemize}
+
+\subsection{Limitations and possible improvements}
+
+\begin{itemize}
+  \item \textbf{Weather code:} the Open-Meteo ingestion does not request the
+  WMO weather code, so weather classes are derived from measurements and
+  thunderstorms cannot be identified. Adding \texttt{weather\_code} (and
+  temperature) to the ingestion would make the full classification in
+  \texttt{dim\_weather} usable.
+  \item \textbf{Duplicated logic:} helper functions (e.g.\ reading the weather,
+  writing a table) are copied into each gold job, and the list of monitored
+  airports and the IATA--ICAO mapping exist both in
+  \texttt{config/airports.yaml} and in the gold jobs. A shared Python module
+  (provided to Glue via \texttt{--extra-py-files}) and reading the airport
+  configuration from S3 would remove this duplication.
+  \item \textbf{Consistency between jobs:} the Open-Meteo job runs on Glue~5.0,
+  the other jobs on Glue~6.0, and naming differs slightly between sources
+  (e.g.\ \texttt{open-meteo} and \texttt{open\_meteo} prefixes). Aligning
+  versions and names would simplify maintenance.
+  \item \textbf{Bronze as gold source:} \texttt{gold-dimensions} reads the
+  OurAirports CSV files directly from the bronze layer, since this static
+  master data needs no cleaning beyond what the dimension job does. This is a
+  deliberate exception to the rule that each layer is built from the one
+  before.
 \end{itemize}
