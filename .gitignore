@@ -27,3 +27,7 @@ build/
 *-blx.bib
 *.xdv
 *.bcf
+
+
+# Pascals LaTex-Probleme
+.latexmkrc
