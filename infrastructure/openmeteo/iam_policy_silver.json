@@ -2,49 +2,33 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ListBucketPrefixes",
+      "Sid": "ListBucket",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::hslu-dwdl-weather-flights-team3",
-      "Condition": {
-        "StringLike": {
-          "s3:prefix": ["bronze/open-meteo/*", "silver/open_meteo/*"]
-        }
-      }
+      "Resource": "arn:aws:s3:::hslu-dwdl-weather-flights-team3"
     },
     {
-      "Sid": "ReadBronze",
+      "Sid": "ReadBronzeOpenMeteo",
       "Effect": "Allow",
       "Action": "s3:GetObject",
       "Resource": "arn:aws:s3:::hslu-dwdl-weather-flights-team3/bronze/open-meteo/*"
     },
     {
-      "Sid": "ReadWriteSilver",
+      "Sid": "WriteSilverOpenMeteo",
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::hslu-dwdl-weather-flights-team3/silver/open_meteo/*"
+      "Resource": "arn:aws:s3:::hslu-dwdl-weather-flights-team3/silver/open_meteo_weather/*"
     },
     {
-      "Sid": "ReadJobScript",
+      "Sid": "GlueCatalog",
       "Effect": "Allow",
-      "Action": "s3:GetObject",
-      "Resource": "arn:aws:s3:::aws-glue-assets-678080238350-us-east-1/scripts/*"
-    },
-    {
-      "Sid": "GlueCatalogSilver",
-      "Effect": "Allow",
-      "Action": [
-        "glue:GetDatabase",
-        "glue:GetDatabases",
-        "glue:GetTable",
-        "glue:GetTables",
-        "glue:CreateTable",
-        "glue:UpdateTable"
-      ],
+      "Action": ["glue:GetDatabase", "glue:GetTable", "glue:CreateTable", "glue:UpdateTable",
+                 "glue:GetPartition", "glue:GetPartitions", "glue:BatchCreatePartition",
+                 "glue:CreatePartition", "glue:UpdatePartition"],
       "Resource": [
-        "arn:aws:glue:*:*:catalog",
-        "arn:aws:glue:*:*:database/wx_silver",
-        "arn:aws:glue:*:*:table/wx_silver/*"
+        "arn:aws:glue:us-east-1:678080238350:catalog",
+        "arn:aws:glue:us-east-1:678080238350:database/wx_silver",
+        "arn:aws:glue:us-east-1:678080238350:table/wx_silver/*"
       ]
     }
   ]

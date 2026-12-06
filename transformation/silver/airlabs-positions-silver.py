@@ -1,6 +1,5 @@
-
 # ============================================================================
-# AirLabs Bronze -> Silver (Glue / PySpark) - everything in one cell
+# AirLabs Bronze -> Silver (Glue / PySpark) - Glue job script
 #
 # Reads every Bronze run of the last LOOKBACK_DAYS that is not processed yet,
 # cleans it and writes:
@@ -31,6 +30,7 @@ job = Job(glueContext)
 
 spark.conf.set("spark.sql.session.timeZone", "UTC")
 spark.conf.set("spark.sql.legacy.timeParserPolicy", "CORRECTED")
+spark.conf.set("spark.sql.ansi.enabled", "false")
 
 # Parameters: job arguments if present, else notebook defaults.
 DEFAULTS = {
@@ -56,6 +56,7 @@ TABLE_QUALITY = "silver_airlabs_ingestion_quality"
 job.init(args["JOB_NAME"], args)
 s3 = boto3.client("s3")
 print(args)
+
 # Constants and schema
 OPERATION_TYPE = {"departures": "departure", "arrivals": "arrival"}
 MAX_DELAY_MIN = 24 * 60   # > 24 h late  -> implausible
@@ -410,9 +411,4 @@ for key in manifest_keys:
     raw.unpersist()
     silver.unpersist()
 
-job.commit()
-
-# Optional check in the notebook (don't keep it in the job)
-# spark.read.parquet(f"s3://{BUCKET}/{SILVER_FLIGHTS}/") \
-#     .groupBy("airport_id", "operation_type", "data_quality_status").count().show()
 job.commit()

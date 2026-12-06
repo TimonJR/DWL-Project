@@ -1,0 +1,86 @@
+{
+  "Workflow": {
+    "Name": "gold-star-schema",
+    "Description": "Builds wx_gold: dimensions -> fact_flight -> fact_airport_hour"
+  },
+  "Jobs": [
+    {
+      "Name": "gold-dimensions",
+      "Script": "transformation/gold/gold_dimensions_job.py"
+    },
+    {
+      "Name": "gold-fact-flight",
+      "Script": "transformation/gold/gold_fact_flight_job.py"
+    },
+    {
+      "Name": "gold-fact-airport-hour",
+      "Script": "transformation/gold/gold_fact_airport_hour_job.py"
+    }
+  ],
+  "JobSettings": {
+    "Role": "arn:aws:iam::678080238350:role/glue-gold-role",
+    "GlueVersion": "5.0",
+    "WorkerType": "G.1X",
+    "NumberOfWorkers": 2,
+    "Timeout": 20,
+    "MaxRetries": 0,
+    "DefaultArguments": {
+      "--BUCKET": "hslu-dwdl-weather-flights-team3",
+      "--GOLD_DATABASE": "wx_gold",
+      "--job-bookmark-option": "job-bookmark-disable",
+      "--enable-glue-datacatalog": "true",
+      "--WEATHER_PATH": "silver/open_meteo_weather"
+    }
+  },
+  "Triggers": [
+    {
+      "Name": "gold-start-daily",
+      "Type": "SCHEDULED",
+      "Schedule": "cron(45 5 * * ? *)",
+      "Actions": [
+        {
+          "JobName": "gold-dimensions"
+        }
+      ],
+      "StartOnCreation": true
+    },
+    {
+      "Name": "gold-after-dimensions",
+      "Type": "CONDITIONAL",
+      "Predicate": {
+        "Conditions": [
+          {
+            "LogicalOperator": "EQUALS",
+            "JobName": "gold-dimensions",
+            "State": "SUCCEEDED"
+          }
+        ]
+      },
+      "Actions": [
+        {
+          "JobName": "gold-fact-flight"
+        }
+      ],
+      "StartOnCreation": true
+    },
+    {
+      "Name": "gold-after-fact-flight",
+      "Type": "CONDITIONAL",
+      "Predicate": {
+        "Conditions": [
+          {
+            "LogicalOperator": "EQUALS",
+            "JobName": "gold-fact-flight",
+            "State": "SUCCEEDED"
+          }
+        ]
+      },
+      "Actions": [
+        {
+          "JobName": "gold-fact-airport-hour"
+        }
+      ],
+      "StartOnCreation": true
+    }
+  ]
+}

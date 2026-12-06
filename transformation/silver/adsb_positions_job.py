@@ -1,15 +1,17 @@
 """
-Glue Spark job: adsb.lol bronze -> silver.adsb_positions
+Open-Meteo bronze -> silver (plain Parquet)
 
-Reads all raw adsb.lol responses of one day from the bronze layer, turns them
-into one row per aircraft and poll, cleans them and writes Parquet to the
-silver layer. The table is registered in the Glue Data Catalog (wx_silver).
+Input:  bronze/open-meteo/airport=<ICAO>/date=<YYYY-MM-DD>/hour=<HH>/*.json.gz
+        live = interval 900, backfill = interval 3600
+Output: silver/open_meteo_weather/airport_icao=<ICAO>/observation_date=<YYYY-MM-DD>/
+        table wx_silver.silver_open_meteo_weather
 
-Job parameters:
-  --BUCKET         S3 bucket of the data lake (required)
-  --PROCESS_DATE   day to process, YYYY-MM-DD (optional, default: yesterday UTC)
+Rules:  one row per airport + observation_ts (newest file wins)
+        live wins over backfill in the same hour
+        missing weather_code / temperature / clouds in live rows -> from backfill
 
-Re-running the job for the same day replaces that day's data (idempotent).
+Params: --FULL_REFRESH true  rebuild everything (after a backfill), default false
+        --LOOKBACK_DAYS      days rebuilt in normal runs, default 3
 """
 
 import sys
