@@ -242,7 +242,7 @@ Security & AWS IAM & One role per function or job with least-privilege permissio
 
 The system runs entirely on serverless AWS services in the region
 \texttt{us-east-1}. Serverless services were chosen because they incur costs
-only when used, which is essential given the project budget of 50~USD, and
+only when used, which is essential given the initialproject budget of 50~USD, and
 because no servers have to be operated. Each component has its own IAM policy
 with least-privilege permissions, e.g.\ the adsb.lol function may only write
 to \texttt{bronze/adsb\_lol/}, and the silver job of a source may only read
