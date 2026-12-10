@@ -305,14 +305,24 @@ WHERE d.weather_class <> 'clear';
 \hline
 \textbf{Responsibilities} & \textbf{Pascal} & \textbf{Sithursan} & \textbf{Timon} \\
 \hline
-API Data Source 1 (Ingestion) & X & & \\
-API Data Source 2 (Ingestion) & &  & X\\
-API Data Source 3 (Ingestion) & & X& \\
-Additional Data Sources (Ingestion) &X & &  \\
-Databases or S3 services & X & X & X \\
-Any other scripts & X & X & X\\
-Jupyter Notebooks (Pipeline - Design) & & X & \\
-... & X& X &X \\
+\rowcolor{gray!25}
+\multicolumn{4}{|l|}{\textbf{Data sources (API calls)}} \\
+\hline
+API Data Source 1: adsb.lol (Ingestion) & X & & \\
+API Data Source 2: Open-Meteo (Ingestion) & &  & X\\
+API Data Source 3: AirLabs (Ingestion) & & X& \\
+Additional Data Source: OurAirports (Ingestion) &X & &  \\
+\hline
+\rowcolor{gray!25}
+\multicolumn{4}{|l|}{\textbf{Tasks per chapter (each member for their own data source)}} \\
+\hline
+Data lake: architecture (Chapter~\ref{chap:dl}) & X & X & X \\
+Data ingestion (Chapter~\ref{chap:di}) & X & X & X \\
+Data storage (Chapter~\ref{chap:ds}) & X & X & X \\
+Data transformation (Chapter~\ref{chap:dt}) & X & X & X \\
+Data warehouse (Chapter~\ref{chap:dw}) & X & X & X \\
+Data visualization: (Chapter~\ref{chap:dv}) & X & X & X \\
+Report and presentations & X & X & X \\
 \hline
 \end{tabular}
 \end{table}
