@@ -28,8 +28,10 @@ Amazon Athena & Serverless SQL on the files in S3, used for data quality checks 
 
 \paragraph{Amazon S3.} One bucket, \texttt{hslu-dwdl-weather-flights-team3}
 (region \texttt{us-east-1}), holds all layers as separate prefixes. Public
-access is blocked. \missing{S3 versioning enabled? lifecycle rules?}
-S3 was chosen because it stores any file format at low cost, scales without
+access is blocked. No lifecycle rules are defined: given the small volume of
+data, all objects stay in the S3 Standard storage class for the project
+period. Bronze objects are never overwritten, since every file name contains
+its ingestion time. S3 was chosen because it stores any file format at low cost, scales without
 configuration and is read directly by Glue and Athena, so data does not have
 to be copied between systems. Glue job scripts are kept in the separate,
 AWS-managed bucket \texttt{aws-glue-assets-}\allowbreak\texttt{<account>-us-east-1}.
@@ -43,8 +45,10 @@ AWS-managed bucket \texttt{aws-glue-assets-}\allowbreak\texttt{<account>-us-east
   data in UTC, one table per entity, registered in the Glue Data Catalog
   database \texttt{wx\_silver}.
   \item \textbf{Gold} (\texttt{gold/}): the data warehouse, a star schema
-  with the KPIs for the Tableau dashboards (Section~\ref{sec:ds_nsq}).
-  \missing{status of the gold layer}.
+  with two fact and four dimension tables and the KPIs for the Tableau
+  dashboards (Section~\ref{sec:ds_nsq}), registered in the database
+  \texttt{wx\_gold}. All gold tables are implemented and rebuilt daily by the
+  Glue workflow \texttt{gold-star-schema}.
 \end{itemize}
 Each layer is written only by the step before it: Lambda functions write
 bronze, Glue jobs write silver and gold. The IAM role of each function or job
@@ -62,11 +66,16 @@ Table~\ref{tab:ds_layout} shows the current layout of the bucket.
 Bronze & \texttt{bronze/adsb\_lol/}\allowbreak\texttt{airport=/date=/hour=/} & Lambda, every 2 min \\
 Bronze & \texttt{bronze/ourairports/}\allowbreak\texttt{<dataset>/ingest\_date=/} & Lambda, monthly \\
 Bronze & \texttt{bronze/ourairports/}\allowbreak\texttt{\_manifests/ingest\_date=/} & Lambda, monthly \\
-Bronze & \missing{AirLabs, Open-Meteo} & \\
+Bronze & \texttt{bronze/airlabs/}\allowbreak\texttt{<direction>/airport=/date=/hour=/} & Lambda, every 4 h \\
+Bronze & \texttt{bronze/airlabs/}\allowbreak\texttt{\_manifests/date=/}, \texttt{\_state/} & Lambda, every 4 h \\
+Bronze & \texttt{bronze/open-meteo/}\allowbreak\texttt{airport=/date=/hour=/} & Lambda, hourly \\
 Silver & \texttt{silver/adsb\_positions/}\allowbreak\texttt{date=/airport\_icao=/} & Glue job, daily \\
-Silver & \missing{other silver tables} & \\
-Gold   & \missing{gold tables} & \\
-Other  & \texttt{athena-results/} (Athena query results) & Athena \\
+Silver & \texttt{silver/airlabs\_flight\_schedules/}\allowbreak\texttt{airport\_id=/operation\_date=/} & Glue job \\
+Silver & \texttt{silver/airlabs\_ingestion\_quality/}\allowbreak\texttt{snapshot\_date=/} & Glue job \\
+Silver & \texttt{silver/\_processed/airlabs/} (run markers) & Glue job \\
+Silver & \texttt{silver/open\_meteo\_weather/}\allowbreak\texttt{airport\_icao=/observation\_date=/} & Glue job \\
+Gold   & \texttt{gold/dim\_time/}, \texttt{gold/dim\_weather/}, \texttt{gold/dim\_airport/}, \texttt{gold/dim\_aircraft/} & Glue workflow, daily \\
+Gold   & \texttt{gold/fact\_flight/}, \texttt{gold/fact\_airport\_hour/} & Glue workflow, daily \\
 \bottomrule
 \end{tabularx}
 \caption{Layout of the S3 bucket}
@@ -74,14 +83,18 @@ Other  & \texttt{athena-results/} (Athena query results) & Athena \\
 \end{table}
 
 \paragraph{AWS Glue Data Catalog.} The catalog makes the files in S3 queryable
-as tables. The silver job registers its table and new partitions itself when
-writing, so no crawler is needed for the silver layer.
-\missing{catalog database for bronze/gold, crawlers if any}.
+as tables. Every silver and gold job registers its tables and new partitions
+itself when writing (databases \texttt{wx\_silver} and \texttt{wx\_gold};
+the gold jobs create \texttt{wx\_gold} if it does not exist), so no crawlers
+are needed. The bronze layer is not registered; it is only read by the silver
+jobs.
 
 \paragraph{Amazon Athena.} Athena runs SQL directly on the Parquet files via
 the catalog. It is billed by the amount of data scanned, which makes it cheap
-for the small data volumes of this project. \missing{final decision: Athena on
-Parquet or a relational database (e.g.\ Amazon RDS) for the gold layer}.
+for the small data volumes of this project. The gold layer therefore stays
+as Parquet tables in S3 and is queried through Athena; no relational database
+(e.g.\ Amazon RDS) is operated, which also avoids the fixed cost of a running
+database instance.
 
 \paragraph{Technologies not used.} A relational database is not needed for the
 data lake layers, because Glue and Athena work directly on files in S3. A
@@ -105,8 +118,9 @@ files.
 \midrule
 adsb.lol responses (bronze) & JSON, gzip & Original API format, stored unchanged; gzip reduces storage, Spark reads it directly \\
 OurAirports files (bronze) & CSV & Original format of the source, stored unchanged \\
-Ingestion manifests (bronze) & JSON & Small metadata records per run (lineage) \\
-\missing{AirLabs, Open-Meteo (bronze)} & & \\
+AirLabs pages (bronze) & JSON & Original API payload per result page, plus a \texttt{.meta.json} file with run, filters and offset \\
+Open-Meteo responses (bronze) & JSON, gzip & Original API format, stored unchanged \\
+Ingestion manifests (bronze) & JSON & Small metadata records per run (lineage, completeness) \\
 Silver and gold tables & Parquet & Columnar, compressed, typed; optimal for Athena and Spark \\
 \bottomrule
 \end{tabularx}
@@ -128,9 +142,12 @@ Silver and gold tables & Parquet & Columnar, compressed, typed; optimal for Athe
 \subsection{Optimization}
 
 \begin{itemize}
-  \item \textbf{Partitioning:} all tables are partitioned by date (and airport
-  where relevant). Queries that filter on a day or an airport, as all
-  dashboard queries do, read only the matching folders (partition pruning).
+  \item \textbf{Partitioning:} all bronze and silver data is partitioned by
+  airport and date (Table~\ref{tab:ds_layout}). Queries and jobs that filter on
+  a day or an airport read only the matching folders (partition pruning); the
+  incremental silver jobs replace only the partitions they rebuild. The gold
+  tables are small (one row per airport and hour, or per flight) and are not
+  partitioned.
   \item \textbf{UTC throughout:} all timestamps and date partitions are in
   UTC, so data from different sources can be joined without time zone
   conversion. Local time is only derived for reporting.
@@ -194,36 +211,95 @@ duplicates on this key.
 \label{tab:ds_positions}
 \end{table}
 
-\missing{schemas of the other silver tables}.
+\subsection{Silver layer: AirLabs and Open-Meteo}
 
-\subsection{Gold layer: star schema (draft)}
-
-The data warehouse is modelled as a star schema following Kimball
-\cite{kimball2013}. Figure~\ref{fig:ds_er} shows the current draft with two
-fact tables and three dimensions.
-\missing{final fact tables and columns; confirm whether take-offs and landings
-come from AirLabs or are derived from adsb.lol}.
-
+\paragraph{\texttt{wx\_silver.silver\_airlabs\_flight\_schedules}} contains one
+row per flight, airport, direction and ingestion run (snapshot). Its columns
+are grouped as follows:
 \begin{itemize}
-  \item \textbf{\texttt{fact\_airport\_hour}} (grain: one airport and hour):
-  departures, arrivals, distinct aircraft below the altitude threshold, the
-  clear-sky baseline and the relative traffic reduction, plus the hourly
-  weather measures. It answers RQ1 and, grouped by airport tier, RQ2.
-  \item \textbf{\texttt{fact\_flight}} (grain: one flight): scheduled and
-  actual time and delay in minutes, from AirLabs. It answers RQ3.
-  \item \textbf{\texttt{dim\_airport}}: ICAO and IATA code, name, country,
-  tier, coordinates, elevation and runway count (from OurAirports and
-  \texttt{config/airports.yaml}).
-  \item \textbf{\texttt{dim\_time}}: date, hour, weekday, month, season.
-  \item \textbf{\texttt{dim\_weather}}: WMO weather code, weather class
-  (thunderstorm, snow, rain, clear) and severity.
+  \item \textbf{Flight:} \texttt{flight\_iata}, \texttt{flight\_icao},
+  \texttt{flight\_number}, airline codes, codeshare columns
+  (\texttt{cs\_airline\_iata}, \texttt{cs\_flight\_iata},
+  \texttt{is\_codeshare}, \texttt{operating\_flight\_iata}),
+  \texttt{aircraft\_icao}, \texttt{flight\_status}.
+  \item \textbf{Departure and arrival:} IATA and ICAO airport codes, terminal,
+  gate, scheduled, estimated and actual time (UTC), delay in minutes;
+  \texttt{duration\_minutes}.
+  \item \textbf{Operation at the monitored airport:}
+  \texttt{operation\_type} (departure or arrival),
+  \texttt{scheduled\_time\_utc}, \texttt{operation\_hour\_utc},
+  \texttt{delay\_minutes}, \texttt{is\_delayed\_15min}.
+  \item \textbf{Quality and lineage:} \texttt{data\_quality\_status},
+  \texttt{data\_quality\_issues}, \texttt{snapshot\_timestamp\_utc},
+  \texttt{run\_id}, \texttt{bronze\_key}.
+  \item \textbf{Partitions:} \texttt{airport\_id} (IATA code) and
+  \texttt{operation\_date}.
 \end{itemize}
 
-All dimensions use surrogate keys (\texttt{\_key}). The fact tables reference
-them as foreign keys; \texttt{fact\_flight} references \texttt{dim\_airport}
-twice, for the departure and the arrival airport. In Athena, keys are not
-enforced by the engine; their consistency is ensured by the Glue job that
-loads the gold layer.
+\paragraph{\texttt{wx\_silver.silver\_airlabs\_ingestion\_quality}} contains one
+row per run, airport and direction: records and operating flights retrieved,
+total reported by the API, requests used, whether the query was split by
+airline, airlines still capped, whether the budget was exhausted, the flag
+\texttt{is\_potentially\_incomplete} and the number of invalid and incomplete
+records. Partition: \texttt{snapshot\_date}.
+
+\paragraph{\texttt{wx\_silver.silver\_open\_meteo\_weather}} contains one row
+per airport and observation time (\texttt{observation\_ts}, UTC) with the
+interval of the observation (\texttt{interval\_s}), all requested weather
+variables (\texttt{weather\_code}, \texttt{temperature\_2m},
+\texttt{cloud\_cover}, \texttt{rain}, \texttt{showers}, \texttt{snowfall},
+\texttt{precipitation}, \texttt{visibility}, wind speed and direction at four
+heights, \texttt{wind\_gusts\_10m}), the coordinates and elevation of the
+model grid cell, \texttt{data\_source} (live or backfill),
+\texttt{filled\_from\_backfill}, and the lineage columns
+\texttt{source\_file}, \texttt{ingestion\_ts}, \texttt{processed\_at},
+\texttt{job\_run\_id} and \texttt{schema\_version}. Partitions:
+\texttt{airport\_icao} and \texttt{observation\_date}.
+
+\subsection{Gold layer: star schema}
+
+The data warehouse is modelled as a star schema following Kimball
+\cite{kimball2013}. Figure~\ref{fig:ds_er} shows the implemented schema with
+two fact tables and four dimensions; Chapter~\ref{chap:dw} describes the
+model in detail.
+
+\begin{itemize}
+  \item \textbf{\texttt{fact\_airport\_hour}} (grain: one monitored airport and
+  one UTC hour): distinct aircraft in the polling radius and at low level
+  (ADS-B), scheduled arrivals and departures, delayed flights, average delay
+  and share of delayed flights (AirLabs), the clear-sky baseline and the
+  relative change of activity, plus the hourly weather measures. It answers
+  RQ1 and, grouped by airport tier, RQ2.
+  \item \textbf{\texttt{fact\_flight}} (grain: one departure or arrival at a
+  monitored airport, latest snapshot): scheduled, estimated and actual time,
+  delay and duration in minutes and status, from AirLabs. It answers RQ3.
+  \item \textbf{\texttt{dim\_airport}}: ICAO and IATA code, name, type, tier,
+  country, municipality, coordinates, elevation, runway count, longest runway,
+  monitoring radius and time zone (from OurAirports and the airport
+  configuration).
+  \item \textbf{\texttt{dim\_time}}: one row per UTC hour with date, year,
+  quarter, month, week, day, weekday, hour, weekend flag and season.
+  \item \textbf{\texttt{dim\_weather}}: WMO weather code, weather class
+  (clear, fog, rain, snow, thunderstorm), severity and adverse weather flag.
+  \item \textbf{\texttt{dim\_aircraft}}: ICAO 24-bit address, registration,
+  aircraft type and category of every aircraft seen by ADS-B.
+\end{itemize}
+
+\paragraph{Keys.} All dimensions have a single-column key and a row with key
+\texttt{-1} for unknown members. \texttt{time\_key} is the hour as number
+\texttt{yyyyMMddHH}, \texttt{weather\_key} the WMO code (or 1001--1004 for
+classes derived from measurements), \texttt{airport\_key} a CRC32 checksum of
+the ICAO code and \texttt{aircraft\_key} the ICAO 24-bit address. These keys
+are deterministic, so they stay the same when the tables are rebuilt.
+\texttt{fact\_flight} references the monitored airport through
+\texttt{airport\_key}; origin and destination are stored as ICAO codes.
+
+\paragraph{Indexing and retrieval.} Athena has no indexes, and keys are not
+enforced by the engine. Their uniqueness is checked by the Glue jobs before
+writing (Section~\ref{sec:ds_dq}). Fast retrieval is achieved by the columnar
+Parquet format, by partition pruning in the silver layer and by the small size
+of the gold tables: the dashboards join the fact tables with the dimensions on
+the integer and string keys.
 
 \begin{figure}[h]
 \centering
@@ -238,48 +314,72 @@ loads the gold layer.
   card/.style={font=\sffamily\scriptsize}
 ]
 \node[fact] (fah) at (-5.4, 0) {\textbf{fact\_airport\_hour}\\[2pt]
+  airport\_hour\_key (PK)\\
   airport\_key (FK)\\
   time\_key (FK)\\
   weather\_key (FK)\\
-  departures, arrivals\\
   unique\_aircraft\\
-  baseline\_movements\\
-  pct\_drop\\
-  precipitation\_mm\\
-  wind\_speed, wind\_gusts};
+  low\_altitude\_aircraft\\
+  arrivals, departures\\
+  total\_flights, delayed\_flights\\
+  avg\_delay\_minutes\\
+  delayed\_flight\_pct\\
+  baseline\_aircraft\\
+  activity\_change\_pct\\
+  temperature\_2m, precipitation\\
+  visibility, wind\_speed\_10m\\
+  wind\_gusts\_10m, wind\_direction\_10m};
 
 \node[fact] (ff) at (5.4, 0) {\textbf{fact\_flight}\\[2pt]
   flight\_key (PK)\\
-  dep\_airport\_key (FK)\\
-  arr\_airport\_key (FK)\\
-  sched\_time\_key (FK)\\
+  airport\_key (FK)\\
+  time\_key (FK)\\
   weather\_key (FK)\\
-  flight\_number\\
-  scheduled\_dep, actual\_dep\\
-  delay\_min};
+  aircraft\_key (FK)\\
+  flight\_iata, flight\_icao\\
+  airline\_iata, airline\_icao\\
+  flight\_number, direction\\
+  origin\_icao, destination\_icao\\
+  scheduled\_time\_utc\\
+  estimated\_time\_utc\\
+  actual\_time\_utc\\
+  delay\_minutes, duration\_minutes\\
+  status, snapshot\_time};
 
-\node[dim] (da) at (0, 2.9) {\textbf{dim\_airport}\\[2pt]
+\node[dim] (da) at (0, 4.3) {\textbf{dim\_airport}\\[2pt]
   airport\_key (PK)\\
-  icao, iata, name, country\\
-  tier, runway\_count\\
-  lat, lon, elevation\_ft};
+  icao\_code, iata\_code\\
+  airport\_name, airport\_type\\
+  airport\_tier, country\_name\\
+  latitude, longitude, elevation\_ft\\
+  runway\_count, longest\_runway\_ft\\
+  monitoring\_radius\_nm, timezone};
 
-\node[dim] (dt) at (0, 0) {\textbf{dim\_time}\\[2pt]
+\node[dim] (dt) at (0, 0.9) {\textbf{dim\_time}\\[2pt]
   time\_key (PK)\\
-  date, hour\\
-  weekday, month, season};
+  timestamp\_hour\_utc, date\\
+  year, quarter, month\\
+  week\_of\_year, day\_of\_week\\
+  hour, is\_weekend, season};
 
-\node[dim] (dw) at (0, -2.7) {\textbf{dim\_weather}\\[2pt]
+\node[dim] (dw) at (0, -2.0) {\textbf{dim\_weather}\\[2pt]
   weather\_key (PK)\\
-  wmo\_code\\
-  weather\_class, severity};
+  weather\_code, weather\_class\\
+  severity\_level\\
+  is\_adverse\_weather};
+
+\node[dim] (dc) at (5.4, -5.0) {\textbf{dim\_aircraft}\\[2pt]
+  aircraft\_key (PK)\\
+  hex, registration\\
+  aircraft\_type, category};
 
 \foreach \d in {da, dt, dw} {
   \draw[rel] (fah.east) -- (\d.west);
   \draw[rel] (\d.east) -- (ff.west);
 }
+\draw[rel] (dc.north) -- (ff.south);
 \end{tikzpicture}%
 }
-\caption{Draft star schema of the gold layer, dimensions in the centre (PK: primary key, FK: foreign key). Each line is a 1:n relationship from a dimension to a fact table.}
+\caption{Star schema of the gold layer (PK: primary key, FK: foreign key; lineage columns not shown). Each line is a 1:n relationship from a dimension to a fact table.}
 \label{fig:ds_er}
 \end{figure}

@@ -184,3 +184,10 @@
 \DefineBibliographyStrings{english}{andothers = {\mkbibemph{et\addabbrvspace al\adddot}}}
 
 \newcommand{\missing}[1]{\textcolor{red}{[TODO: #1]}}
+% Long identifiers (table and column names) in \texttt: allow a line break
+% after an underscore or slash, and give TeX more room before overfull lines.
+\AtBeginDocument{%
+  \let\origunderscore\_%
+  \renewcommand{\_}{\origunderscore\allowbreak}%
+}
+\setlength{\emergencystretch}{3em}

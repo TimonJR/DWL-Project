@@ -1,48 +1,211 @@
 \cleardoublepage%
 \chapter{\label{chap:dl}Data Lake}%
 
-
-
-
-
+% ===========================================================================
 \section{\label{sec:dl_data}Data Sources}
+% ===========================================================================
 
-Explain why the data sources support your use case (data lake). Describe the data sources. Analyze the data sources for potential limitations. 
+\subsection{Data Sources}
+\label{sec:data_sources}
 
+\subsubsection{Suitability of the Data Sources for the Use Case}
 
-
+The use case requires three types of information that are joined per airport
+and hour: what happened in the air and on the ground (traffic), how flights
+performed against their schedule (delays), and what the weather was like.
+Static airport master data links these together. No single source provides
+all three, which makes the project a typical data lake use case: heterogeneous
+sources with different formats, frequencies and reliability are first stored
+in raw form and integrated later.
 
 \begin{itemize}
-\item Explain why the data sources support your use case (data lake)
-\item Describe the data sources. Analyze the data sources for potential limitations. 
-\item Data catalog (Glue/Data Catalog) with tags, owners, and descriptions. 
-\item Schema/versioning strategy; schema evolution policy. 
-\item Lineage tracking (within orchestrator/catalog if possible).
+  \item \textbf{adsb.lol} provides observed aircraft positions independent of
+  what airlines report. Traffic density and low-level activity around each
+  airport (RQ1, RQ2) are derived from these positions.
+  \item \textbf{AirLabs} provides scheduled, estimated and actual times per
+  flight, which ADS-B data lacks. It is the basis for the delay measurement
+  (RQ3) and for the number of scheduled departures and arrivals per hour.
+  \item \textbf{Open-Meteo} provides current weather variables for any
+  coordinate, including the WMO weather code used to classify weather
+  conditions for all research questions.
+  \item \textbf{OurAirports} provides coordinates, airport type and runways,
+  used for the airport dimension and to check the airport tiers (RQ2).
 \end{itemize}
 
-\subsection{Data Sources} \label{sec:data_sources} \subsubsection{Suitability of the Data Sources for the Use Case} The use case requires three types of information that are joined per airport and hour: what happened in the air and on the ground (traffic), how flights performed against their schedule (delays), and what the weather was like. Static airport master data links these together. No single source provides all three, which makes the project a typical data lake use case: heterogeneous sources with different formats, frequencies and reliability are first stored in raw form and integrated later.\begin{itemize} \item \textbf{adsb.lol} provides observed aircraft positions independent of what airlines report. Take-offs, landings and traffic density (RQ1, RQ2) are derived from these positions. \item \textbf{AirLabs} provides scheduled and actual times per flight, which ADS-B data lacks. It is the basis for delay measurement (RQ3). \item \textbf{Open-Meteo} provides hourly weather variables for any coordinate, including the WMO weather code used to classify weatherconditions for all research questions. \item \textbf{OurAirports} provides coordinates, airport type and runways, used to define the monitoring radius and the airport tiers (RQ2). \end{itemize} The sources differ strongly in volume and frequency: high-frequency, semi-structured position snapshots, hourly weather records, flight status records and a slowly changing CSV file. A layered data lake (bronze, silver, gold) allows each source to be ingested at its own pace and in its original format, and to be reprocessed later when the transformation logic changes, for example when the thresholds for movement detection are tuned. \subsubsection{Description of the Data Sources} \begin{table}[h] \centering \small\begin{tabularx}{\textwidth}{l l X X l} \toprule \textbf{Source} & \textbf{Type} & \textbf{Content used} &\textbf{Access} & \textbf{Frequency} \\ \midrule adsb.lol & Dynamic & Aircraft within a radius of a point: hex, callsign,position, barometric altitude or ground status, vertical rate, ground speed & REST/JSON, no API key, ODbL licence &Every 2 min \\ AirLabs & Dynamic & Flight status per airport: flight number, scheduled and actual departure/arrival times, delay & REST/JSON, API key, [plan / request limit] & [interval] \\ Open-Meteo & Dynamic & Hourly weather code, precipitation, snowfall, wind speed and gusts, cloud cover; historical data for backfill & REST/JSON, no API key, non-commercial use & Hourly \\ OurAirports & Static & \texttt{airports.csv} (ICAO code, type, coordinates, country), \texttt{runways.csv} & CSV download, public domain & Monthly \\ \bottomrule \end{tabularx} \caption{Overview of the data sources} \label{tab:data_sources} \end{table} \paragraph{adsb.lol.} adsb.lol is a community-run ADS-B aggregator that collects transponder messages received by volunteer feeders. The radius endpoint returns all aircraft currently tracked within up to 250 nautical miles of a given coordinate. The API only returns the current state; there is no endpoint for historical positions or for lists of departures and arrivals. We therefore poll a fixed radius around each monitored airport every two minutes and store every response unchanged in the bronze layer. \paragraph{AirLabs.}AirLabs provides flight schedule and status information through a REST API with an API key. For each monitored airport, departures including scheduled and actual times are retrieved, from which the delay per flight is calculated.\paragraph{Open-Meteo.} Open-Meteo provides weather forecasts and historical weather data for arbitrary coordinates without an API key. Hourly variables are requested for each airport's coordinates. The historical endpoint is used once to build clear-sky baselines for the period before our own data collection started. \paragraph{OurAirports.} OurAirports is a community-maintained open dataset of airports worldwide. It is downloaded as CSV and serves as master data for theairport dimension. \subsubsection{Limitations of the Data Sources} \begin{itemize} \item \textbf{Coverage gaps (adsb.lol):} Reception depends on volunteer feeders. Aircraft close to the ground can be lost before landing or detectedlate after take-off, especially at smaller airports. Movement detection is therefore an estimate; hours with few position reports are flagged. \item \textbf{No schedule and no history (adsb.lol):} ADS-B data contains no planned times, so delays cannot be derived from it. Since only live data is available, the analysis period starts with our own data collection.\item \textbf{Request limits (AirLabs):} The plan we use limits the number of requests [per month], which restricts the number of airports and the polling frequency. [Check whether actual times are complete for all flights.] \item\textbf{Modelled weather (Open-Meteo):} Values come from numerical weather models on a grid, not from the airport's own weather station (METAR). Local phenomena such as fog or short thunderstorm cells may be smoothed out. \item\textbf{Data quality (OurAirports):} The dataset is maintained by volunteers and updated irregularly; airport types are a coarse proxy for infrastructure. Tiers are checked manually for the monitored airports. \item \textbf{Few extreme events:}Within a collection period of a few months, the number of severe weather events per airport is small, which limits statistical significance. Results are reported as indicative. \item \textbf{Privacy:} ADS-B data identifies individual aircraft, including private ones. The analysis only uses aggregated counts; individual aircraft are not reported.\end{itemize} \subsubsection{Data Catalog} All datasets are registered in the AWS Glue Data Catalog, with one databaseper layer: \texttt{wx\_bronze}, \texttt{wx\_silver} and \texttt{wx\_gold}. Bronze tables are created by Glue crawlers over the raw S3 prefixes; silver and gold tables are created by the Glue jobs with an explicit schema. Every table carries a description and the tags listed in Table~\ref{tab:catalog_tags}, stored as table parameters in the catalog. \begin{table}[h]\centering \small \begin{tabularx}{\textwidth}{l X l} \toprule \textbf{Tag} & \textbf{Meaning} & \textbf{Example} \\\midrule \texttt{layer} & Medallion layer & \texttt{bronze} \\ \texttt{source} & Originating system & \texttt{adsb.lol} \\\texttt{owner} & Responsible team member (see code leads table) & [Name] \\ \texttt{refresh} & Update frequency &\texttt{2min} \\ \texttt{licence} & Licence of the source data & \texttt{ODbL} \\ \texttt{contains\_identifiers} & Whether aircraft identifiers are included & \texttt{true} \\ \texttt{upstream} & Tables this table is derived from &\texttt{wx\_bronze.adsb\_positions} \\ \bottomrule \end{tabularx} \caption{Tags used in the Glue Data Catalog}\label{tab:catalog_tags} \end{table} \subsubsection{Schema and Versioning Strategy} \begin{itemize} \item\textbf{Bronze -- schema on read:} Responses are stored exactly as received (JSON or CSV), partitioned by source, date and hour, and never modified. Each file name contains the ingestion timestamp. S3 versioning is enabled on the bronze bucket, so accidental overwrites can be undone. \item \textbf{Silver and gold -- schema on write:} The Glue jobs enforce an explicit schema (column names, types, nullability) and write Parquet. Every record carries a \texttt{schema\_version}column. \item \textbf{Schema evolution policy:} Additive changes (a new, nullable column) are accepted automatically and documented in the catalog. Breaking changes (renamed or removed columns, changed types) lead to a new table version (e.g.\ \texttt{movements\_v2}), which is rebuilt from bronze; the previous version remains available until all downstream tables have been migrated. Bronze crawlers are configured to log, not apply, schema changes of existing columns, so that unexpected API changes are noticed before they propagate. \item \textbf{Catalog history:} The Glue Data Catalog keeps previous versions of each table definition, which documents how a schema changed over time.\end{itemize} \subsubsection{Lineage Tracking} The Glue Data Catalog does not record lineage automatically. Lineage is therefore tracked on three levels: \begin{itemize} \item \textbf{Record level:} Every silver and gold record contains\texttt{source\_file} (S3 key of the originating bronze file), \texttt{ingestion\_ts} and \texttt{job\_run\_id}. Any value in a dashboard can be traced back to the raw API response it came from. \item \textbf{Table level:} The \texttt{upstream} tag in the catalog lists the tables each table is derived from (Table~\ref{tab:catalog_tags}). \item \textbf{Process level:} The order of the jobs is defined in a Glue workflow (bronze $\rightarrow$ silver $\rightarrow$ gold). Its run history shows which job run produced which partition. Job logs are kept in CloudWatch. \end{itemize}
-\section{\label{sec:dl_architecture}Architecture}
+The sources differ strongly in volume and frequency: high-frequency,
+semi-structured position snapshots, weather observations, paginated flight
+schedule snapshots and a slowly changing CSV file. A layered data lake
+(bronze, silver, gold) allows each source to be ingested at its own pace and
+in its original format, and to be reprocessed later when the transformation
+logic changes, for example when the thresholds for low-level traffic are
+tuned.
 
-Describe the system setup and all elements needed to answer your business questions (data lake).
+\subsubsection{Description of the Data Sources}
 
+\begin{table}[h]
+\centering
+\small
+\begin{tabularx}{\textwidth}{l l X X l}
+\toprule
+\textbf{Source} & \textbf{Type} & \textbf{Content used} & \textbf{Access} & \textbf{Frequency} \\
+\midrule
+adsb.lol & Dynamic & Aircraft within a radius of a point: hex, callsign, position, barometric altitude or ground status, vertical rate, ground speed & REST/JSON, no API key, ODbL licence & Every 2 min \\
+AirLabs & Dynamic & Flight schedules per airport (departures and arrivals): flight number, airline, scheduled, estimated and actual times, delay, status & REST/JSON, API key, max.\ 50 records per request, 150 requests per run & Every 4 h \\
+Open-Meteo & Dynamic & Current weather: WMO weather code, temperature, cloud cover, precipitation, rain, showers, snowfall, visibility, wind speed and direction (10--180\,m), gusts & REST/JSON, no API key, non-commercial use & Hourly \\
+OurAirports & Static & \texttt{airports.csv}, \texttt{countries.csv}, \texttt{runways.csv} & CSV download, public domain & Monthly \\
+\bottomrule
+\end{tabularx}
+\caption{Overview of the data sources}
+\label{tab:data_sources}
+\end{table}
+
+\paragraph{adsb.lol.} adsb.lol is a community-run ADS-B aggregator that
+collects transponder messages received by volunteer feeders. The radius
+endpoint returns all aircraft currently tracked within up to 250 nautical
+miles of a given coordinate. The API only returns the current state; there is
+no endpoint for historical positions or for lists of departures and arrivals.
+We therefore poll a fixed radius around each monitored airport every two
+minutes and store every response unchanged in the bronze layer.
+
+\paragraph{AirLabs.} AirLabs provides flight schedule and status information
+through a REST API with an API key. The schedules endpoint returns, per
+airport, a rolling window of about 10~hours of departures and arrivals with
+scheduled, estimated and actual times. Each flight is therefore captured in
+several snapshots, from which the latest state and the delay per flight are
+derived.
+
+\paragraph{Open-Meteo.} Open-Meteo provides weather forecasts and historical
+weather data for arbitrary coordinates without an API key. The ingestion
+requests the \texttt{current} block of the forecast endpoint for each
+airport's coordinates. In addition, the silver job accepts hourly backfill
+files in the same bronze prefix, which fill gaps and missing variables of the
+live data (Section~\ref{sec:ds_tl}). \missing{how and for which period the
+backfill files were loaded}.
+
+\paragraph{OurAirports.} OurAirports is a community-maintained open dataset
+of airports worldwide. It is downloaded as CSV and serves as master data for
+the airport dimension.
+
+\subsubsection{Limitations of the Data Sources}
 
 \begin{itemize}
-\item Cloud infrastructure 
-\item Storage layers \& zones
-\item File formats 
-\item Catalog service 
-\item Core compute engines
-\item Streaming vs batch ingestion patterns 
-\item Interop with data warehouse/data lake
+  \item \textbf{Coverage gaps (adsb.lol):} Reception depends on volunteer
+  feeders. Aircraft close to the ground can be lost before landing or detected
+  late after take-off, especially at smaller airports. The low-level count is
+  therefore an estimate of airport activity, not an exact movement count.
+  \item \textbf{No schedule and no history (adsb.lol):} ADS-B data contains no
+  planned times, so delays cannot be derived from it. Since only live data is
+  available, the analysis period starts with our own data collection.
+  \item \textbf{Request limits (AirLabs):} The key used returns at most 50
+  records per request. Large airports therefore need many requests per run,
+  and the queries are split by airline when the result is capped. A request
+  budget per run limits the cost; when it is exhausted, a run may be
+  incomplete, which is recorded (Section~\ref{sec:ds_dq}). Actual times and
+  delays are not filled for every flight; missing values stay \texttt{NULL}.
+  \item \textbf{Modelled weather (Open-Meteo):} Values come from numerical
+  weather models on a grid, not from the airport's own weather station
+  (METAR). Local phenomena such as fog or short thunderstorm cells may be
+  smoothed out.
+  \item \textbf{Data quality (OurAirports):} The dataset is maintained by
+  volunteers and updated irregularly; airport types are a coarse proxy for
+  infrastructure. Tiers are therefore set manually for the monitored airports.
+  \item \textbf{Few extreme events:} Within a collection period of a few
+  months, the number of severe weather events per airport is small, which
+  limits statistical significance. Results are reported as indicative.
+  \item \textbf{Privacy:} ADS-B data identifies individual aircraft, including
+  private ones. The analysis only uses aggregated counts; individual aircraft
+  are not reported.
+\end{itemize}
+
+\subsubsection{Data Catalog}
+
+The silver and gold tables are registered in the AWS Glue Data Catalog, with
+one database per layer: \texttt{wx\_silver} and \texttt{wx\_gold}. The tables
+are not created by crawlers but by the Glue jobs themselves when they write
+(Glue sink with catalog update), so the catalog always matches the schema the
+job produced and new partitions are added automatically. If a database is not
+available, the jobs fall back to writing plain Parquet files. The bronze layer
+is not registered in the catalog; it is read directly from S3 by the silver
+jobs.
+
+Table descriptions, owners and update frequencies are not stored as catalog
+parameters, but documented per table in Table~\ref{tab:catalog_tags}; the
+owners are the code leads in Table~\ref{tab:di_sources}.
+
+\begin{table}[h]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm} l l >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Table} & \textbf{Source} & \textbf{Refresh} & \textbf{Upstream} \\
+\midrule
+\texttt{wx\_silver.adsb\_positions} & adsb.lol & daily & \texttt{bronze/adsb\_lol} \\
+\texttt{wx\_silver.silver\_airlabs\_flight\_schedules} & AirLabs & per run & \texttt{bronze/airlabs} \\
+\texttt{wx\_silver.silver\_airlabs\_ingestion\_quality} & AirLabs & per run & \texttt{bronze/airlabs/\_manifests} \\
+\texttt{wx\_silver.silver\_open\_meteo\_weather} & Open-Meteo & \missing{schedule} & \texttt{bronze/open-meteo} \\
+\texttt{wx\_gold.dim\_*} & all & daily & silver tables, \texttt{bronze/ourairports} \\
+\texttt{wx\_gold.fact\_flight} & AirLabs & daily & AirLabs and weather silver, \texttt{dim\_airport} \\
+\texttt{wx\_gold.fact\_airport\_hour} & all & daily & silver tables, \texttt{fact\_flight}, dimensions \\
+\bottomrule
+\end{tabularx}
+\caption{Tables of the data lake with source, refresh and upstream tables}
+\label{tab:catalog_tags}
+\end{table}
+
+\subsubsection{Schema and Versioning Strategy}
+
+\begin{itemize}
+  \item \textbf{Bronze -- schema on read:} Responses are stored exactly as
+  received (JSON or CSV), partitioned by source and date and never modified.
+  Each file name contains the ingestion timestamp, so files are never
+  overwritten by a later run.
+  \item \textbf{Silver and gold -- schema on write:} The Glue jobs read the
+  bronze data with an explicit schema, cast every column explicitly and write
+  Parquet. The ADS-B and Open-Meteo silver tables and all gold tables carry a
+  \texttt{schema\_version} column.
+  \item \textbf{Schema evolution policy:} Additive changes (a new, nullable
+  column) are added to the catalog table by the Glue sink when the job writes.
+  Breaking changes (renamed or removed columns, changed types) increase the
+  schema version, and the affected table is rebuilt from bronze (e.g.\ the
+  Open-Meteo job with \texttt{--FULL\_REFRESH true}; the gold tables are
+  rebuilt completely on every run anyway).
+  \item \textbf{Catalog history:} The Glue Data Catalog keeps previous
+  versions of each table definition, which documents how a schema changed
+  over time.
+\end{itemize}
+
+\subsubsection{Lineage Tracking}
+
+The Glue Data Catalog does not record lineage automatically. Lineage is
+therefore tracked on three levels:
+
+\begin{itemize}
+  \item \textbf{Record level:} silver records keep a reference to their raw
+  file: \texttt{source\_file} and \texttt{ingestion\_ts} (ADS-B,
+  Open-Meteo) or \texttt{bronze\_key}, \texttt{run\_id} and the snapshot time
+  (AirLabs). The Open-Meteo silver table and all gold tables also contain
+  \texttt{job\_run\_id}, the dimensions additionally \texttt{loaded\_at\_utc}.
+  \item \textbf{Table level:} Table~\ref{tab:catalog_tags} and
+  Figure~\ref{fig:dt_flow} list the tables each table is derived from.
+  \item \textbf{Process level:} the gold jobs run in a Glue workflow
+  (\texttt{gold-star-schema}); its run history shows which job run produced
+  the current tables. AirLabs ingestion runs are documented by manifests, and
+  processed runs are marked in \texttt{silver/\_processed/airlabs/}. Job logs
+  are kept in CloudWatch.
+\end{itemize}
+
+% ===========================================================================
+\section{\label{sec:dl_architecture}Architecture}
+% ===========================================================================
 
 \subsection{Architecture}
 \label{sec:architecture}
 
 Figure~\ref{fig:architecture} shows the overall system. Data is collected from
-the source APIs by scheduled functions, stored in a layered data lake on
-Amazon S3, transformed by AWS Glue jobs and queried with Amazon Athena. The
-gold layer serves as the data warehouse and is visualised in Tableau.
-Table~\ref{tab:components} summarises the components and their role.
+the source APIs by scheduled Lambda functions, stored in a layered data lake
+on Amazon S3, transformed by AWS Glue Spark jobs and queried with Amazon
+Athena. The gold layer serves as the data warehouse and is visualised in
+Tableau. Table~\ref{tab:components} summarises the components and their role.
 
 \begin{figure}[h]
   \centering
@@ -60,15 +223,15 @@ Table~\ref{tab:components} summarises the components and their role.
 \toprule
 \textbf{Layer} & \textbf{AWS service} & \textbf{Role} \\
 \midrule
-Orchestration & Amazon EventBridge Scheduler & Triggers ingestion functions on fixed schedules \\
-Ingestion & AWS Lambda (Python) & Calls the APIs and writes raw responses to S3 \\
-Secrets & AWS Systems Manager Parameter Store & Stores the AirLabs API key \\
+Orchestration & Amazon EventBridge Scheduler & Triggers the ingestion functions on fixed schedules \\
+Ingestion & AWS Lambda (Python) & Calls the APIs and writes raw responses to S3; the AirLabs API key is passed as environment variable \\
 Storage & Amazon S3 & Bronze, silver and gold zones \\
-Catalog & AWS Glue Data Catalog, Glue crawlers & Table definitions and metadata for all zones \\
-Transformation & AWS Glue jobs, Glue workflow & Bronze $\rightarrow$ silver $\rightarrow$ gold \\
+Catalog & AWS Glue Data Catalog & Table definitions of the silver and gold zones \\
+Transformation & AWS Glue Spark jobs, Glue workflow & Bronze $\rightarrow$ silver $\rightarrow$ gold \\
 Query & Amazon Athena & SQL on the silver and gold zones, interface for Tableau \\
 Visualisation & Tableau & One dashboard view per persona \\
-Monitoring & Amazon CloudWatch, AWS Budgets & Logs, failure alarms, cost alarm \\
+Monitoring & Amazon CloudWatch & Logs of all functions and jobs \\
+Security & AWS IAM & One role per function or job with least-privilege permissions \\
 \bottomrule
 \end{tabularx}
 \caption{Components of the system}
@@ -78,43 +241,47 @@ Monitoring & Amazon CloudWatch, AWS Budgets & Logs, failure alarms, cost alarm \
 \subsubsection*{Cloud Infrastructure}
 
 The system runs entirely on serverless AWS services in the region
-[eu-central-1, Frankfurt]. Serverless services were chosen because they incur
-costs only when used, which is essential given the project budget of 50~USD,
-and because no servers have to be operated. Each component has its own IAM
-role with least-privilege permissions, e.g.\ the ingestion functions may only
-write to the bronze zone. An AWS Budgets alarm notifies the team when
-[80\,\%] of the budget is reached.
+\texttt{us-east-1}. Serverless services were chosen because they incur costs
+only when used, which is essential given the project budget of 50~USD, and
+because no servers have to be operated. Each component has its own IAM policy
+with least-privilege permissions, e.g.\ the adsb.lol function may only write
+to \texttt{bronze/adsb\_lol/}, and the silver job of a source may only read
+its own bronze prefix and write its own silver prefix. The policies and
+schedules are versioned in the repository under \texttt{infrastructure/}.
 
 \subsubsection*{Storage Layers and Zones}
 
 The data lake follows a medallion architecture with three zones, implemented
-as prefixes in one S3 bucket:
+as prefixes in the bucket \texttt{hslu-dwdl-weather-flights-team3}:
 
 \begin{itemize}
-  \item \textbf{Bronze} (\texttt{s3://[bucket]/bronze/}): raw API responses
-  exactly as received, append-only, partitioned by
-  \texttt{source/date=YYYY-MM-DD/hour=HH}. Written only by the ingestion
+  \item \textbf{Bronze} (\texttt{bronze/}): raw API responses exactly as
+  received, append-only, one prefix per source, partitioned by airport, date
+  and hour (OurAirports: by ingestion date). Written only by the ingestion
   functions.
-  \item \textbf{Silver} (\texttt{s3://[bucket]/silver/}): cleaned, typed and
-  deduplicated data in UTC, including derived take-offs and landings and
-  hourly weather per airport. Partitioned by date and airport.
-  \item \textbf{Gold} (\texttt{s3://[bucket]/gold/}): the star schema (fact
-  and dimension tables) and the KPIs for the dashboards. Partitioned by date.
+  \item \textbf{Silver} (\texttt{silver/}): cleaned, typed and deduplicated
+  data in UTC, one table per entity: aircraft positions, flight schedules and
+  their ingestion quality, and weather observations per airport. Partitioned
+  by airport and date.
+  \item \textbf{Gold} (\texttt{gold/}): the star schema (fact and dimension
+  tables) with the KPIs for the dashboards. The tables are small and rebuilt
+  completely every day; they are not partitioned.
 \end{itemize}
 
-Each zone is written only by the step before it, so every value in the gold
-zone can be traced back to a raw file (Section~\ref{sec:data_sources}). Two
-additional prefixes hold the Glue job scripts and the Athena query results.
-An S3 lifecycle rule moves bronze objects older than [30] days to a cheaper
-storage class.
+Each zone is written by the step before it, so every value in the gold zone
+can be traced back to a raw file (Section~\ref{sec:data_sources}). The only
+exception is the OurAirports master data, which the dimension job reads
+directly from bronze (Section~\ref{sec:ds_sr}). The bucket layout is shown in
+Table~\ref{tab:ds_layout}.
 
 \subsubsection*{File Formats}
 
 \begin{itemize}
-  \item \textbf{Bronze:} JSON for the API responses (adsb.lol, AirLabs,
-  Open-Meteo) and CSV for OurAirports, compressed with gzip. Keeping the
-  original format allows the data to be reprocessed if the transformation
-  logic changes.
+  \item \textbf{Bronze:} JSON for the API responses, gzip-compressed for
+  adsb.lol and Open-Meteo, uncompressed for AirLabs (one file per result page
+  with a small metadata file), and CSV for OurAirports. Keeping the original
+  format allows the data to be reprocessed if the transformation logic
+  changes.
   \item \textbf{Silver and gold:} Apache Parquet with Snappy compression.
   Parquet is a columnar format: Athena reads only the columns a query needs,
   which reduces both query time and cost, since Athena charges by the amount
@@ -125,22 +292,24 @@ storage class.
 \subsubsection*{Catalog Service}
 
 The AWS Glue Data Catalog is the central metadata store, with one database
-per zone. Crawlers register the bronze tables; the Glue jobs register silver
-and gold tables with explicit schemas. Athena and Tableau access the data
-exclusively through these catalog tables. Tags, schema evolution policy and
-lineage are described in Section~\ref{sec:data_sources}.
+per zone (\texttt{wx\_silver}, \texttt{wx\_gold}). The Glue jobs register
+their tables with explicit schemas and add new partitions when writing.
+Athena and Tableau access the data through these catalog tables. Metadata,
+schema evolution policy and lineage are described in
+Section~\ref{sec:data_sources}.
 
 \subsubsection*{Core Compute Engines}
 
 \begin{itemize}
-  \item \textbf{AWS Lambda} executes the ingestion. Each call is a short HTTP
-  request followed by a write to S3, which fits Lambda's short-running,
-  event-driven model and stays within the free tier.
+  \item \textbf{AWS Lambda} executes the ingestion. Each call consists of a few
+  short HTTP requests followed by writes to S3, which fits Lambda's
+  short-running, event-driven model and stays within the free tier.
   \item \textbf{AWS Glue} executes the transformations from bronze to silver
-  and from silver to gold. [Glue Python shell jobs / Glue Spark jobs] are
-  used, as the daily data volume is [small / several GB]. A Glue workflow
-  defines the order of the jobs and starts the next step only after the
-  previous one has succeeded.
+  and from silver to gold as Spark jobs with two G.1X workers. Spark was
+  chosen over Glue Python shell jobs for its learning value and because the
+  same code scales to more airports. The Glue workflow
+  \texttt{gold-star-schema} defines the order of the gold jobs and starts the
+  next job only after the previous one has succeeded.
   \item \textbf{Amazon Athena} provides serverless SQL on the Parquet files.
   It is used for ad-hoc analysis, for data quality checks and as the query
   engine behind the Tableau dashboards.
@@ -156,16 +325,19 @@ frequencies:
   \item adsb.lol is polled every two minutes (micro-batch). This frequency is
   high enough to observe each take-off and landing at least once, while
   keeping the number of requests moderate.
-  \item AirLabs is polled every [interval], within the limits of the plan.
-  \item Open-Meteo is called hourly, matching the resolution of the weather
-  data.
+  \item AirLabs is polled every four hours. Since a response covers about
+  10~hours ahead, every flight is captured in at least two snapshots.
+  \item Open-Meteo is called every hour at minute 15.
   \item OurAirports is downloaded monthly.
 \end{itemize}
 
-The transformations run as a daily batch for the previous day. A streaming
-architecture, e.g.\ with Amazon Kinesis, was considered but not chosen: the
-personas make planning and investment decisions that do not require results
-within seconds, and a permanently running stream would exceed the budget.
+The transformations run as batches: the ADS-B silver job processes the
+previous day, the AirLabs and Open-Meteo silver jobs process the data of the
+last three days incrementally, and the gold workflow rebuilds the star schema
+every morning at 05:45~UTC. A streaming architecture, e.g.\ with Amazon Kinesis, was
+considered but not chosen: the personas make planning and investment
+decisions that do not require results within seconds, and a permanently
+running stream would exceed the budget.
 
 \subsubsection*{Interoperability between Data Lake and Data Warehouse}
 
@@ -178,5 +350,3 @@ Parquet files with catalog definitions, they could later be loaded into a
 dedicated warehouse such as Amazon Redshift without changing the upstream
 pipeline. The data warehouse model is described in
 Section~\ref{sec:dw_modeling}.
-
-\end{itemize}

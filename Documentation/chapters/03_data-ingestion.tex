@@ -31,12 +31,15 @@ OurAirports & Static  & Pascal Ingold   & Airport master data, runways & Airport
 \label{tab:di_sources}
 \end{table}
 
-All pipelines share one configuration file, \texttt{config/airports.yaml}, which
-lists the monitored airports with ICAO and IATA code, coordinates, field
-elevation, airport tier and the polling radius. In the pilot phase three
-airports are active, one per tier: Zurich (LSZH, hub), Geneva (LSGG, large) and
-Bern (LSZB, regional). Further airports can be added by setting
-\texttt{active: true}, without changing code.
+The monitored airports are defined in the configuration file
+\texttt{config/airports.yaml}, which lists ICAO and IATA code, coordinates,
+field elevation, airport tier and the polling radius. The adsb.lol and
+Open-Meteo functions read this file, so airports can be added there by setting
+\texttt{active: true}, without changing code. The AirLabs function and the
+gold dimension job contain their own copy of the airport list with the same
+values (Section~\ref{sec:ds_sr}). In the pilot phase three airports are
+active, one per tier: Zurich (LSZH, hub), Geneva (LSGG, large) and Bern (LSZB,
+regional).
 
 \subsection{adsb.lol (dynamic)}
 
@@ -73,13 +76,27 @@ Bern (LSZB, regional). Further airports can be added by setting
 \subsection{AirLabs (dynamic)}
 
 \begin{itemize}
-  \item \textbf{Authentication:} API key, \missing{how the key is passed and
-  where it is stored, e.g.\ Lambda environment variable}.
-  \item \textbf{Endpoint(s):} \missing{endpoint(s) and parameters used}.
-  \item \textbf{Rate limits:} \missing{plan and request limit}.
-  \item \textbf{Pagination:} the plan used returns at most 50 records per
-  request, so results are retrieved page by page
-  \missing{paging parameters, e.g.\ offset/limit}.
+  \item \textbf{Authentication:} API key, stored as environment variable
+  \texttt{AIRLABS\_API\_KEY} of the Lambda function and passed as query
+  parameter. The request URL is never logged, so the key does not appear in
+  CloudWatch.
+  \item \textbf{Endpoint:}\\
+  {\small\texttt{GET https://airlabs.co/api/v9/schedules?dep\_iata=\{IATA\}}} (departures)\\
+  {\small\texttt{GET https://airlabs.co/api/v9/schedules?arr\_iata=\{IATA\}}} (arrivals)\\
+  optionally with \texttt{airline\_iata} to split a query by airline. The
+  response contains a rolling window of about 10~hours of flights with
+  scheduled, estimated and actual times (UTC), delays and status.
+  \item \textbf{Rate limits:} the monthly request quota of the plan is
+  protected by a request budget in the function: at most 150 requests per run
+  and 60 per airport and direction, so that one large airport cannot use up
+  the budget of the others.
+  \item \textbf{Pagination:} the key used returns at most 50 records per
+  request. Pages are requested with \texttt{limit=50} and an increasing
+  \texttt{offset} until the response reports \texttt{has\_more = false}
+  (at most 50 pages per query). If the result is capped (fewer unique flights
+  than \texttt{total\_items}), the query is repeated per operating airline,
+  most frequent airline first. Airlines seen in earlier runs are remembered in
+  \texttt{bronze/airlabs/\_state/}, so later runs also query them.
   \item \textbf{Why it supports the use case:} ADS-B data contains no schedule
   times. AirLabs provides scheduled and actual times per flight, from which
   delays are calculated (RQ3).
@@ -90,12 +107,20 @@ Bern (LSZB, regional). Further airports can be added by setting
 \begin{itemize}
   \item \textbf{Authentication:} none; no API key is required for
   non-commercial use.
-  \item \textbf{Endpoint(s):} \missing{forecast and/or historical endpoint,
-  requested hourly variables}.
-  \item \textbf{Rate limits:} \missing{limit according to Open-Meteo terms;
-  verify}.
+  \item \textbf{Endpoint:}\\
+  {\small\texttt{GET https://api.open-meteo.com/v1/forecast}}\\
+  {\small\texttt{\ \ ?latitude=\{lat\}\&longitude=\{lon\}\&current=\ldots}}\\
+  with the variables \texttt{weather\_code}, \texttt{temperature\_2m},
+  \texttt{cloud\_cover}, \texttt{rain}, \texttt{showers},
+  \texttt{snowfall}, \texttt{precipitation}, \texttt{visibility}, wind speed
+  and direction at 10, 80, 120 and 180~m and \texttt{wind\_gusts\_10m}. The
+  \texttt{current} block contains the latest 15-minute values of the weather
+  model.
+  \item \textbf{Rate limits:} the free, non-commercial API allows far more
+  calls than the 3 airports $\times$ 24 calls per day used here; requests are
+  spaced by one second.
   \item \textbf{Pagination:} not required; one request per airport returns all
-  requested hours.
+  requested variables.
   \item \textbf{Why it supports the use case:} it provides hourly weather for
   each airport's coordinates, including the WMO weather code used to classify
   weather conditions (thunderstorm, snow, rain, clear).
@@ -132,14 +157,18 @@ data changes:
 \begin{itemize}
   \item \textbf{adsb.lol:} every 2 minutes (micro-batch), so that every
   take-off and landing is observed at least once.
-  \item \textbf{AirLabs:} \missing{interval}.
-  \item \textbf{Open-Meteo:} \missing{interval, e.g.\ hourly}.
+  \item \textbf{AirLabs:} every 4 hours (00, 04, 08, 12, 16, 20 local time,
+  Europe/Zurich). Since a response covers about 10~hours ahead, every flight
+  is captured in at least two snapshots. The schedule is limited to the
+  project period (until 9~January~2027).
+  \item \textbf{Open-Meteo:} every hour at minute 15.
   \item \textbf{OurAirports:} monthly, on the first day of the month at
   03:00~UTC.
 \end{itemize}
 
 Raw responses are stored unchanged in the bronze layer. Transformations into
-the silver layer run as a daily batch for the previous day. A streaming
+the silver layer run as batches: the ADS-B job daily for the previous day, the
+AirLabs and Open-Meteo jobs incrementally over the last three days. A streaming
 architecture (e.g.\ Amazon Kinesis) was not chosen: no source offers a stream,
 the personas make planning decisions that do not need results within seconds,
 and a permanently running stream would exceed the budget.
@@ -159,7 +188,7 @@ All components are serverless AWS services in the region \texttt{us-east-1}
 Amazon EventBridge Scheduler & Triggers the ingestion functions on fixed schedules \\
 AWS Lambda (Python 3.12) & Calls the APIs and writes raw responses to the bronze layer \\
 Amazon S3 & Data lake storage (bucket \texttt{hslu-dwdl-weather-flights-team3}) \\
-AWS Glue (Spark, Glue 6.0) & Daily transformation bronze $\rightarrow$ silver \\
+AWS Glue (Spark) & Transformation bronze $\rightarrow$ silver \\
 AWS Glue Data Catalog & Table definitions of the silver layer (database \texttt{wx\_silver}) \\
 Amazon CloudWatch & Logs of all Lambda functions and Glue jobs \\
 AWS IAM & One role per function with least-privilege permissions \\
@@ -178,7 +207,7 @@ G.1X workers a daily run costs a few cents, which is well within the budget.
 
 \subsubsection*{adsb.lol ingestion}
 The Lambda function \texttt{adsb-lol-ingestion} reads the active airports from
-\texttt{config/airports.yaml}, calls the radius endpoint for each airport and
+\texttt{config/}\allowbreak\texttt{airports.yaml}, calls the radius endpoint for each airport and
 writes the response body unchanged, gzip-compressed, to
 \begin{center}
 \small\texttt{bronze/adsb\_lol/airport=<ICAO>/date=YYYY-MM-DD/hour=HH/}\\
@@ -197,8 +226,33 @@ validates them and writes them to
 together with a manifest per run (Section~\ref{sec:di_capture}).
 Configuration: timeout 2~min, memory 256~MB, no external dependencies.
 
-\subsubsection*{AirLabs and Open-Meteo ingestion}
-\missing{function names, bronze paths and configuration}.
+\subsubsection*{AirLabs ingestion}
+The Lambda function \texttt{airlabs-bronze-ingest} queries departures and
+arrivals of each active airport (Section~\ref{sec:di_ds}) and writes every
+result page immediately, unchanged, to
+\begin{center}
+\small\texttt{bronze/airlabs/<direction>/airport=<IATA>/}\\
+\small\texttt{date=YYYY-MM-DD/hour=HH/}\\
+\small\texttt{<YYYYMMDDTHHMMSSZ>\_<run\_id>\_<airline|ALL>\_p<page>.json}
+\end{center}
+together with a \texttt{.meta.json} file per page (run, airport, direction,
+filters, offset, record count). At the end of each run a manifest with all
+queries, requests used, incomplete queries and failures is written to
+\texttt{bronze/airlabs/\_manifests/date=YYYY-MM-DD/}. Writing each page at
+once ensures that nothing already fetched is lost if a later request fails.
+Configuration: environment variables for bucket, API key, page size and
+request budgets.
+
+\subsubsection*{Open-Meteo ingestion}
+The Lambda function \texttt{Data\_Ingestion\_Openmeteo} reads the active
+airports from \texttt{config/airports.yaml}, requests the current weather for
+each airport's coordinates and writes the response unchanged, gzip-compressed,
+to
+\begin{center}
+\small\texttt{bronze/open-meteo/airport=<ICAO>/date=YYYY-MM-DD/hour=HH/}\\
+\small\texttt{open-meteo\_<ICAO>\_<YYYYMMDDTHHMMSSZ>.json.gz}
+\end{center}
+together with S3 object metadata (source, airport, ingestion time).
 
 \subsubsection*{Transformation to the silver layer}
 The Glue Spark job \texttt{adsb-positions-silver} runs daily at 03:30~UTC and
@@ -208,7 +262,15 @@ row per aircraft and poll, cleans the data and writes Parquet files to
 \texttt{wx\_silver.adsb\_positions} is created and updated in the Glue Data
 Catalog by the job itself. Job settings: two G.1X workers, timeout 15~minutes,
 no automatic retries, job bookmarks disabled (the job selects the day itself).
-\missing{silver jobs of the other sources}.
+
+The AirLabs silver job (\texttt{airlabs-bronze-to-silver}) processes all
+ingestion runs of the last three days that are not yet marked as processed
+and writes the tables \texttt{airlabs\_flight\_schedules} and
+\texttt{airlabs\_ingestion\_quality}. The Open-Meteo silver job
+(\texttt{open-meteo-bronze-to-silver}) rebuilds the weather observations of
+the last three days in \texttt{silver/open\_meteo\_weather/}. Both jobs are
+described in Chapter~\ref{chap:dt}. \missing{schedule of the AirLabs and
+Open-Meteo silver jobs}.
 
 \subsection{Ingestion workflow}
 
@@ -236,8 +298,8 @@ the silver layer.
 
 % Scheduler and Lambda (schedule shown in each box)
 \node[comp] (l1) at (4.2, 3.3) {Lambda\\adsb-lol-ingestion\\\scriptsize every 2 min};
-\node[comp] (l2) at (4.2, 1.6) {Lambda\\AirLabs\\\scriptsize \missing{interval}};
-\node[comp] (l3) at (4.2,-0.1) {Lambda\\Open-Meteo\\\scriptsize \missing{interval}};
+\node[comp] (l2) at (4.2, 1.6) {Lambda\\airlabs-bronze-ingest\\\scriptsize every 4 h};
+\node[comp] (l3) at (4.2,-0.1) {Lambda\\Data\_Ingestion\_Openmeteo\\\scriptsize hourly};
 \node[comp] (l4) at (4.2,-1.8) {Lambda\\ourairports-ingestion\\\scriptsize monthly};
 \node[draw, dashed, rounded corners=3pt, inner sep=6pt, fit=(l1)(l2)(l3)(l4)] (lam) {};
 \node[comp] (sched) at (4.2, 5.4) {EventBridge Scheduler};
@@ -248,7 +310,7 @@ the silver layer.
   {S3 bronze\\[2pt]\scriptsize raw JSON / CSV\\\scriptsize as received};
 
 % Glue and silver
-\node[comp] (glue) at (12.0, 0.75) {AWS Glue\\Spark jobs\\\scriptsize daily 03:30 UTC};
+\node[comp] (glue) at (12.0, 0.75) {AWS Glue\\Spark jobs\\\scriptsize silver jobs};
 \node[store] (silver) at (15.4, 0.75) {S3 silver\\\scriptsize Parquet};
 \node[comp] (cat) at (15.4, 2.6) {Glue Data\\Catalog};
 \node[comp] (cw) at (12.0, 3.6) {CloudWatch\\Logs};
@@ -292,13 +354,23 @@ the silver layer.
   \texttt{NULL}. The field \texttt{alt\_baro} is a number in flight but the
   string \texttt{"ground"} on the ground; it is therefore read as string and
   converted into a boolean \texttt{on\_ground} and a numeric altitude.
+  \item \textbf{AirLabs -- validation in Lambda and text schema in Spark:} the
+  function checks that each response is a JSON object with a
+  \texttt{response} list and raises an error if the API returns an error
+  object. The silver job reads every field as text and casts it afterwards,
+  so a changed type in the API cannot make the read fail; invalid values
+  become \texttt{NULL} and are flagged by the record validation.
+  \item \textbf{Open-Meteo -- explicit schema in Spark:} the silver job reads
+  the \texttt{current} block with an explicit schema of all requested
+  variables. Variables missing in a file (e.g.\ in files from before
+  \texttt{weather\_code} was added to the request) become \texttt{NULL}.
   \item \textbf{OurAirports -- validation before storage:} the Lambda function
   checks that each file contains the expected columns (e.g.\
   \texttt{ident}, \texttt{type}, \texttt{latitude\_deg} for airports). If a
   required column is missing, the dataset is not stored and the run fails.
   Additional columns are accepted. The manifest of each run records the column
   list, so changes between monthly snapshots are traceable.
-  \item \textbf{Versioning:} every silver record carries a
+  \item \textbf{Versioning:} the ADS-B and Open-Meteo silver tables carry a
   \texttt{schema\_version} column. Additive changes (a new, nullable column)
   are applied to the catalog table by the Glue job. Breaking changes (renamed
   or removed columns, changed types) lead to a new schema version, and the
@@ -311,12 +383,20 @@ the silver layer.
   \item \textbf{Retries in Lambda:} the adsb.lol function makes up to three
   attempts per airport with a timeout of 10~s and waits of 2~s and 4~s between
   attempts. The OurAirports function makes up to three attempts per file with
-  a timeout of 60~s and exponential waits. The EventBridge schedule itself does
-  not retry, because the next adsb.lol run follows two minutes later.
-  \item \textbf{Isolation of failures:} if one airport (adsb.lol) or one file
-  (OurAirports) fails, the others are still processed. If all airports fail,
-  or any OurAirports file fails, the function raises an exception, so the run
-  is marked as failed in CloudWatch.
+  a timeout of 60~s and exponential waits. The Open-Meteo function makes up to
+  three attempts per airport with a timeout of 10~s and waits of 2~s and 4~s.
+  The AirLabs function retries each request up to three times on HTTP 429 and
+  5xx errors and on network errors, with waits of 1, 2 and 4~s; every attempt
+  counts against the request budget. The EventBridge schedules themselves do
+  not retry (\texttt{MaximumRetryAttempts = 0}), because the next run follows
+  regularly.
+  \item \textbf{Isolation of failures:} if one airport (adsb.lol,
+  Open-Meteo), one airport and direction (AirLabs) or one file (OurAirports)
+  fails, the others are still processed. If all airports fail (adsb.lol,
+  Open-Meteo), any AirLabs query fails, or any OurAirports file fails, the
+  function raises an exception, so the run is marked as failed in CloudWatch.
+  If the AirLabs run budget is exhausted, the remaining queries are skipped
+  and listed in the manifest.
   \item \textbf{Retries in Glue:} the silver job has no automatic retries. A
   failed day is re-run manually with the job parameter
   \texttt{--PROCESS\_DATE}.
@@ -326,9 +406,12 @@ the silver layer.
   distinct aircraft; about 720 polls per airport and day are expected. The
   OurAirports function logs the row count per file and writes a manifest per
   run with source URL, row count, columns and SHA-256 checksum of each file.
-  \item \textbf{Alerting:} \missing{CloudWatch alarms or notifications, if
-  configured}.
-  \item \textbf{AirLabs and Open-Meteo:} \missing{retry and error handling}.
+  The AirLabs function logs one JSON event per page (records returned,
+  \texttt{has\_more}, \texttt{total\_items}) and per query, and a run summary.
+  The Open-Meteo function logs the stored and failed airports per run.
+  \item \textbf{Alerting:} no CloudWatch alarms are defined. Failed runs are
+  visible in the run history of the Lambda functions and Glue jobs and are
+  checked manually.
 \end{itemize}
 
 \subsection{Duplicates and late-arriving data}
@@ -356,6 +439,17 @@ the silver layer.
   \item \textbf{Missed polls:} polls that fail after all retries cannot be
   recovered, because the API has no history. Such gaps are detected through
   the number of polls per airport and day.
-  \item \textbf{AirLabs and Open-Meteo:} \missing{duplicates and late data,
-  e.g.\ flight status updated after the first retrieval}.
+  \item \textbf{AirLabs -- repeated snapshots:} every flight appears in
+  several runs, and within a run the same flight can be returned by the
+  airport query and an airline query. File names contain the snapshot time,
+  run id, airline and page, so no file is overwritten. The silver job removes
+  duplicates within a run but keeps all runs, because a later snapshot carries
+  updated times and status (late-arriving information). The gold layer keeps
+  only the newest snapshot per flight. Runs that were missed by the silver job
+  are picked up within the three-day look-back.
+  \item \textbf{Open-Meteo -- repeated observations:} the same observation
+  time can be retrieved more than once (e.g.\ live data and a backfill file).
+  The silver job keeps the newest retrieval per airport and observation time,
+  prefers live over backfill data in the same hour, and rebuilds the last
+  three days on every run, so late files are included.
 \end{itemize}
