@@ -1,39 +1,239 @@
 \cleardoublepage%
 \chapter{\label{chap:intro}Project Idea and Use Case}%
- 
 
+% ===========================================================================
 \section{\label{sec:intro_topic}Topic Introduction}%
+% ===========================================================================
 
-According to Knuth, literate programming combines
-documentation and source code \cite{knuth:1984}.
+Weather-related disruptions are a significant source of capacity reductions
+and delays in European aviation \cite{eurocontrol_weather}. Adverse weather
+can reduce airport and airspace capacity and generate ripple effects across
+the wider aviation network, making effective forecasting and operational
+coordination important for airlines, airports and air traffic management
+\cite{eurocontrol_weather}.
 
-Here you introduce the topic, give an overview of what you’re going to discuss, and why the topic is important. 
+This project builds a cloud-based data platform that measures how weather
+affects flight operations at individual airports, hour by hour. It combines
+four open data sources: live aircraft positions from adsb.lol, flight
+schedules and delays from AirLabs, weather observations from Open-Meteo and
+airport master data from OurAirports. The data is collected by scheduled AWS
+Lambda functions, stored in a layered data lake on Amazon S3 (bronze, silver,
+gold), transformed with AWS Glue and modelled as a star schema that is queried
+with Amazon Athena and visualised in Tableau. In the pilot phase, three Swiss
+airports of different size are monitored: Zurich (hub), Geneva (large) and
+Bern (regional).
 
-Weather-related disruptions are a significant source of capacity reductions and delays in European aviation [1]. Adverse weather can reduce airport and airspace capacity and generate ripple effects across the wider aviation network, making effective forecasting and operational coordination important for airlines, airports, and air traffic management [1]. 
+The report is structured along this pipeline. This chapter introduces the use
+case, the personas and the research and business intelligence questions.
+Chapter~\ref{chap:dl} describes the data sources and the architecture of the
+data lake, Chapter~\ref{chap:di} the ingestion, Chapter~\ref{chap:ds} the
+storage layers and data model, and Chapter~\ref{chap:dt} the transformations
+and data quality. Chapter~\ref{chap:dw} presents the data warehouse,
+Chapter~\ref{chap:dv} the visualisations that answer the business questions,
+and Chapter~\ref{chap:conclusions} concludes the project.
 
-
-
-Examples of how to add references using BibTex are presented here: \cite{texbook,latex:companion, latex2e, knuth:1984,lesk:1977}. You  
-
+% ===========================================================================
 \section{\label{sec:intro_motivation}Motivation}%
+% ===========================================================================
 
-Explain why you have chosen this project.
+Weather is one of the main sources of capacity reductions and delays in
+European aviation. Thunderstorms, snow or low visibility at a single airport
+can reduce its throughput and cause delays that propagate to connected
+airports across the network \cite{eurocontrol_weather, prr2025, bombelli2023}.
+From a business perspective, these delays impose substantial operational costs
+and negatively affect passengers and network predictability
+\cite{eurocontrol_snapshot44}. The costs arise from additional aircraft and
+crew utilisation, fuel consumption, passenger care and other operational
+consequences. Anticipating how strongly a given weather situation will affect
+an airport is therefore directly relevant for airline operations control,
+airport capacity planning and aviation authorities.
 
-Weather is one of the main sources of capacity reductions and delays in European aviation. Thunderstorms, snow or low visibility at a single airport can reduce its throughput and cause delays that propagate to connected airports across the network \cite{eurocontrol_weather, prr2025, bombelli2023}. From a business perspective, these delays impose substantial operational costs and negatively affect passengers and network predictability \cite{eurocontrol_snapshot44}. The costs arise from additional aircraft and crew utilisation, fuel consumption, passenger care and other operational consequences. Anticipating how strongly a given weather situation will affect an airport is therefore directly relevant for airline operations control, airport capacity planning and aviation authorities. Existing information sources only partly answer this need. Official statistics report weather mainly as an aggregated delay cause, and access to detailed dashboards is restricted to aviation professionals \cite{prr2025, eurocontrol_dashboard}. Public flight trackers show the live situation but provide no historical baseline, while commercial flight data is paid and closed. Academic studies on weather-induced delay propagation, such as \cite{bombelli2023}, focus on the U.S. network and do not provide a reusable pipeline. What is missing is an open, reproducible, hour-by-hour view of how weather affects traffic and delays at individual European airports, comparable across airports of different size. We chose this project to close this gap for three concrete user groups, represented by the personas introduced in Section~\ref{sec:questions}. The topic is also well suited to the objectives of this module. It combines a high-frequency, semi-structured stream of aircraft positions (adsb.lol), flightstatus information (AirLabs), hourly meteorological data (Open-Meteo) and static airport master data (OurAirports). Turning raw positions into take-offs and landings, aligning them with weather conditions per airport and hour, andmodelling the result in a star schema requires every stage of a modern data platform: scheduled ingestion, a layered data lake, transformation and validation, and a dimensional data warehouse for business intelligence. Since all sources are freely available and the solution runs on a limited cloud budget, the approach can be reproduced and extended to further airports. 
+Existing information sources only partly answer this need. Official
+statistics report weather mainly as an aggregated delay cause, and access to
+detailed dashboards is restricted to aviation professionals
+\cite{prr2025, eurocontrol_dashboard}. Public flight trackers show the live
+situation but provide no historical baseline, while commercial flight data is
+paid and closed. Academic studies on weather-induced delay propagation, such
+as \cite{bombelli2023}, focus on the U.S.\ network and do not provide a
+reusable pipeline. What is missing is an open, reproducible, hour-by-hour view
+of how weather affects traffic and delays at individual European airports,
+comparable across airports of different size. We chose this project to close
+this gap for three concrete user groups, represented by the personas
+introduced in Section~\ref{sec:personas}.
 
+The topic is also well suited to the objectives of this module. It combines a
+high-frequency, semi-structured stream of aircraft positions (adsb.lol),
+paginated flight schedule snapshots (AirLabs), weather observations
+(Open-Meteo) and static airport master data (OurAirports). Deriving airport
+activity from raw positions, aligning traffic and delays with the weather per
+airport and hour, and modelling the result in a star schema requires every
+stage of a modern data platform: scheduled ingestion, a layered data lake,
+transformation and validation, and a dimensional data warehouse for business
+intelligence. Since all sources are freely available and the solution runs on
+a limited cloud budget of 50~USD, the approach can be reproduced and extended
+to further airports.
+
+% ===========================================================================
 \section{\label{sec:intro_problemdefinition}Problem Definition and Goals}
+% ===========================================================================
 
+The goal of the project is to quantify, per airport and hour, how adverse
+weather changes airport activity and flight delays, and to make these results
+available to decision-makers in dashboards. The scope of the implemented
+solution is:
+\begin{itemize}
+  \item \textbf{Airports:} three monitored airports in the pilot phase, one per
+  tier: Zurich (LSZH, hub), Geneva (LSGG, large) and Bern (LSZB, regional).
+  Further airports can be added through the airport configuration
+  (Section~\ref{sec:di_ds}).
+  \item \textbf{Period:} the sources only provide live data, so the analysis
+  period starts with our own data collection in November~2026 and covers a
+  few months. Results are therefore indicative (Section~\ref{sec:data_sources}).
+  \item \textbf{Weather classes:} clear, fog, rain, snow and thunderstorm,
+  derived from the WMO weather code (Section~\ref{sec:ds_tl}).
+\end{itemize}
+
+\subsection{\label{sec:personas}Personas}
+
+The questions of this project are formulated for three personas, each
+representing a group of decision-makers:
+\begin{itemize}
+  \item \textbf{Lena, airline operations control} at the hub airline in Zurich.
+  She plans reserve aircraft and crews and wants to know how much traffic her
+  hub loses when a thunderstorm or snow is forecast.
+  \item \textbf{Marco, capacity planning at a regional airport.} He decides
+  whether investments in winter and low-visibility operations are justified
+  and wants to compare how airports of different size cope with the same
+  weather.
+  \item \textbf{Sofia, aviation authority.} She monitors network performance
+  and wants to know under which weather conditions delays increase the most,
+  and at which airports.
+\end{itemize}
 
 \subsection{\label{sec:intro_brquestions}Business and Research Questions}
 
-Present the questions that your data lake implementation will answer. 
+The data lake implementation addresses three research questions. Each one
+corresponds to one persona (Section~\ref{sec:personas}) and is formulated as
+an objective with a measurable key result and an approach.
 
-The data lake implementation addresses three research questions. Each one corresponds to one persona (Section~\ref{sec:personas}) and is formulated as an objective with a measurable key result and an approach.\begin{description} \item[RQ1:] \textit{How do extreme weather events affect traffic density at major European hubs?}\begin{itemize} \item \textbf{Objective:} Quantify the loss of airport and airspace throughput during severe weather.\item \textbf{Key result:} Percentage drop in movements (take-offs and landings) and in unique aircraft per hour compared with a clear-sky baseline, reported per weather class (thunderstorm, snow, rain) and airport. \item\textbf{Approach:} The adsb.lol API is polled every two minutes for all aircraft within a fixed radius around each monitored airport. In the silver layer, positions are grouped into tracks per aircraft (hex), and take-offs and landings are derived from altitude, vertical rate and ground status. Hourly movement counts are joined with the hourly WMO weather code from Open-Meteo (95--99 thunderstorm, 71--77 snow, 61--65 rain, 0--3 clear). The baseline is the median number of movements for the same airport, weekday and hour during clear-sky conditions. \end{itemize} \item[RQ2:] \textit{How does an airport's tier affect its resilience to adverse weather?} \begin{itemize} \item \textbf{Objective:} Compare how airports of different size and infrastructure cope with the same weather conditions. \item \textbf{Key result:} Mean relative traffic reduction and its variance during adverse weather, compared across at least three airport tiers (e.g.\ international hub, large, regional). \item \textbf{Approach:} Airports are classified into tiers based on the static OurAirports dataset (airport type and number of runways). The relative traffic reduction from RQ1 is aggregated by tier and weather class, which allows a comparison of resilience independent of absolute traffic volume. \end{itemize}\item[RQ3:] \textit{How are adverse weather conditions associated with flight delays at selected European airports?}\begin{itemize} \item \textbf{Objective:} Identify the weather conditions under which flight delays increase the most, and how this differs between airports. \item \textbf{Key result:} \textit{Weather Delay Difference} in minutes, defined as the mean departure delay under a given adverse weather class minus the mean departure delay under clear conditions, per airport and weather class. \item \textbf{Approach:} Flight status data from AirLabs provides scheduled and actual departure times for flights at the monitored airports, from which the delay per flight is calculated. Each flight is assigned the weather class of its departure airport and hour (Open-Meteo). Delays are then aggregated per airport and weather class and compared with the clear-weather reference. \end{itemize} \end{description} 
+\begin{description}
+\item[RQ1:] \textit{How do extreme weather events affect traffic density at
+European airports?}
+\begin{itemize}
+  \item \textbf{Objective:} Quantify the loss of airport activity during
+  adverse weather.
+  \item \textbf{Key result:} Percentage change of the number of aircraft at
+  low level per hour compared with a clear-sky baseline
+  (\texttt{activity\_change\_pct}), reported per weather class and airport,
+  together with the number of distinct aircraft and of scheduled departures
+  and arrivals per hour.
+  \item \textbf{Approach:} The adsb.lol API is polled every two minutes for all
+  aircraft within 15~NM of each monitored airport. Per airport and hour, the
+  distinct aircraft at low level -- on the ground, or within 5~NM and below
+  field elevation plus 3,000~ft -- are counted as a proxy for take-offs and
+  landings, since overflights make up most aircraft in the polling radius.
+  The hourly counts are joined with the WMO weather code from Open-Meteo
+  (95--99 thunderstorm, 71--77 and 85--86 snow, 51--67 and 80--82 rain,
+  45 and 48 fog, 0--3 clear). The baseline is the median of the same airport,
+  local weekday and local hour over all clear hours.
+\end{itemize}
 
+\item[RQ2:] \textit{How does an airport's tier affect its resilience to adverse
+weather?}
+\begin{itemize}
+  \item \textbf{Objective:} Compare how airports of different size and
+  infrastructure cope with the same weather conditions.
+  \item \textbf{Key result:} Mean relative change of activity and its variance
+  during adverse weather, compared across three airport tiers (hub, large,
+  regional).
+  \item \textbf{Approach:} Each monitored airport is assigned a tier in the
+  airport configuration, checked against airport type and runways from the
+  OurAirports dataset, since these alone are not a reliable indicator. The
+  relative change of activity from RQ1 is aggregated by tier and weather
+  class, which allows a comparison of resilience independent of absolute
+  traffic volume.
+\end{itemize}
 
+\item[RQ3:] \textit{How are adverse weather conditions associated with flight
+delays at selected European airports?}
+\begin{itemize}
+  \item \textbf{Objective:} Identify the weather conditions under which flight
+  delays increase the most, and how this differs between airports.
+  \item \textbf{Key result:} \textit{Weather Delay Difference} in minutes,
+  defined as the mean departure delay under a given adverse weather class
+  minus the mean departure delay under clear conditions, per airport and
+  weather class, and the share of flights delayed by 15~minutes or more.
+  \item \textbf{Approach:} AirLabs provides scheduled, estimated and actual
+  times for departures and arrivals at the monitored airports. The newest
+  snapshot of each flight provides its delay. Each flight is assigned the
+  weather class of the monitored airport in its scheduled hour (Open-Meteo).
+  Delays are then aggregated per airport and weather class and compared with
+  the clear-weather reference.
+\end{itemize}
+\end{description}
 
 \subsection{\label{sec:intro_biquestions}Business Intelligence Questions}
 
-Present the questions that your data warehouse implementation will answer.
+While the research questions (Section~\ref{sec:intro_brquestions}) analyse
+the relationship between weather and flight operations, the data warehouse
+translates these results into answers for operational decisions. Each
+business intelligence (BI) question belongs to one persona and is answered by
+one dashboard view in Tableau, based on the star schema of the gold layer
+(Section~\ref{sec:dw_modeling}). Table~\ref{tab:dw_kpis} shows the columns
+that provide each KPI.
 
-While the research questions (Section~\ref{sec:questions}) analyse the relationship between weather and flight operations, the data warehouse translates these results into answers for operational decisions. Each business intelligence (BI) question belongs to one persona and is answered by one dashboard view in Tableau, based on the star schema of the gold layer (Section~\ref{sec:dw_modeling}). \begin{description} \item[BQ1 -- Lena, airline operations control:]\textit{How many movements per hour will our hub lose when a thunderstorm or snow is forecast, and how many reserve aircraft and crews should we plan?} \begin{itemize} \item \textbf{KPI:} Expected movements per hour and percentage drop compared with the clear-sky baseline, per weather class. \item \textbf{Data basis:} \texttt{fact\_airport\_hour}, sliced by \texttt{dim\_weather} and \texttt{dim\_time} (hour of day, weekday). \item \textbf{Granularity:} Airport $\times$ hour. \item \textbf{View:} \textit{Hub impact} -- hourly movements versus baseline with weather periods highlighted. \item \textbf{Related research question:} RQ1. \end{itemize} \item[BQ2 -- Marco, regional airport capacity planning:] \textit{Do regional airports lose more traffic in adverse weather than hubs, and does an investment in winter and low-visibility operations appear justified?} \begin{itemize} \item \textbf{KPI:} Mean percentage traffic reduction and its variance per airport tier and weather class. \item \textbf{Data basis:} \texttt{fact\_airport\_hour}, grouped by\texttt{dim\_airport.tier} and \texttt{dim\_weather}. \item \textbf{Granularity:} Airport tier $\times$ weather class, drill-down to individual airports. \item \textbf{View:} \textit{Tier resilience} -- comparison of traffic reduction across tiers for snow, rain and thunderstorms. \item \textbf{Related research question:} RQ2. \end{itemize} \item[BQ3 -- Sofia, aviation authority:] \textit{Under which weather conditions do flight delays increase the most, and how does this differ across airports?} \begin{itemize} \item \textbf{KPI:} Weather Delay Difference in minutes (mean delay under a weather class minus mean delay under clear conditions) and share of delayed flights. \item \textbf{Data basis:} Flight-level fact table with delay per flight (from AirLabs), linked to \texttt{dim\_airport}, \texttt{dim\_time} and \texttt{dim\_weather}. \item\textbf{Granularity:} Single flight, aggregated per airport and weather class. \item \textbf{View:} \textit{Weather delay matrix} -- airports versus weather classes, coloured by Weather Delay Difference. \item \textbf{Related research question:} RQ3. \end{itemize} \end{description} In addition to these persona-specific questions, the data warehouse supports general monitoring questions, for example: How many movements were recorded per airport and day? Which hours of the week show the highest traffic? How many hours per month fall into each weather class? These questions also serve to validate the completeness of the ingested data.
+\begin{description}
+\item[BQ1 -- Lena, airline operations control:] \textit{How much activity will
+our hub lose per hour when a thunderstorm or snow is forecast, and how many
+reserve aircraft and crews should we plan?}
+\begin{itemize}
+  \item \textbf{KPI:} Low-level aircraft and scheduled departures and arrivals
+  per hour, and the percentage change compared with the clear-sky baseline,
+  per weather class.
+  \item \textbf{Data basis:} \texttt{fact\_airport\_hour}, sliced by
+  \texttt{dim\_weather} and \texttt{dim\_time} (hour of day, weekday).
+  \item \textbf{Granularity:} Airport $\times$ hour.
+  \item \textbf{View:} \textit{Hub impact} -- hourly activity versus baseline
+  with weather periods highlighted.
+  \item \textbf{Related research question:} RQ1.
+\end{itemize}
+
+\item[BQ2 -- Marco, regional airport capacity planning:] \textit{Do regional
+airports lose more traffic in adverse weather than hubs, and does an
+investment in winter and low-visibility operations appear justified?}
+\begin{itemize}
+  \item \textbf{KPI:} Mean percentage change of activity and its variance per
+  airport tier and weather class.
+  \item \textbf{Data basis:} \texttt{fact\_airport\_hour}, grouped by
+  \texttt{dim\_airport.airport\_tier} and \texttt{dim\_weather}.
+  \item \textbf{Granularity:} Airport tier $\times$ weather class, drill-down
+  to individual airports.
+  \item \textbf{View:} \textit{Tier resilience} -- comparison of the activity
+  change across tiers for fog, rain, snow and thunderstorms.
+  \item \textbf{Related research question:} RQ2.
+\end{itemize}
+
+\item[BQ3 -- Sofia, aviation authority:] \textit{Under which weather
+conditions do flight delays increase the most, and how does this differ
+across airports?}
+\begin{itemize}
+  \item \textbf{KPI:} Weather Delay Difference in minutes (mean delay under a
+  weather class minus mean delay under clear conditions) and share of flights
+  delayed by 15~minutes or more.
+  \item \textbf{Data basis:} \texttt{fact\_flight} with the delay per flight
+  (from AirLabs), linked to \texttt{dim\_airport}, \texttt{dim\_time} and
+  \texttt{dim\_weather}.
+  \item \textbf{Granularity:} Single flight, aggregated per airport and
+  weather class.
+  \item \textbf{View:} \textit{Weather delay matrix} -- airports versus weather
+  classes, coloured by Weather Delay Difference.
+  \item \textbf{Related research question:} RQ3.
+\end{itemize}
+\end{description}
+
+In addition to these persona-specific questions, the data warehouse supports
+general monitoring questions, for example: How many flights and aircraft were
+recorded per airport and day? Which hours of the week show the highest
+traffic? How many hours per month fall into each weather class? For how many
+hours per airport are ADS-B, AirLabs and weather data available? These
+questions also serve to validate the completeness of the ingested data.
