@@ -13,6 +13,34 @@ Proper discussions of the project outcomes.
 
 Areas to improve the project. What would you do different?
 
+% Moved from Section 5.4 (limitations of the current implementation)
+\begin{itemize}
+  \item \textbf{Weather code history:} the WMO weather code was added to the
+  Open-Meteo request during the project. For earlier hours it is only
+  available if a backfill was loaded; otherwise the class is derived from
+  measurements and thunderstorms cannot be identified. The backfill itself is
+  not part of the automated pipeline.
+  \item \textbf{Duplicated logic:} helper functions (e.g.\ reading the weather,
+  writing a table) are copied into each gold job, and the list of monitored
+  airports and the IATA--ICAO mapping exist in
+  \texttt{config/airports.yaml}, in the AirLabs Lambda function and in the
+  gold jobs. A shared Python module
+  (provided to Glue via \texttt{--extra-py-files}) and reading the airport
+  configuration from S3 would remove this duplication.
+  \item \textbf{Consistency between jobs:} the gold workflow runs on Glue~5.0
+  (Spark~3.5), the ADS-B silver job on Glue~6.0, and naming differs slightly
+  between sources (e.g.\ the bronze prefix \texttt{open-meteo} and the silver
+  prefix \texttt{open\_meteo}, table names with and without the prefix
+  \texttt{silver\_}). Aligning versions and names would simplify
+  maintenance.
+  \item \textbf{Job definitions:} the gold workflow, IAM policies and
+  schedules are versioned in \texttt{infrastructure/}; the Glue job
+  definitions of the silver jobs (workers, schedules) are only configured in
+  the AWS console. Storing them in the repository as well would make the setup
+  fully reproducible.
+\end{itemize}
+
+
 \section{\label{sec:c_GenAI}GenAI Declaration}
 
 Describe how and where you use GenAI solutions.

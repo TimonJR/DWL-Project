@@ -7,24 +7,9 @@
 
 \subsection{Technologies chosen}
 
-All data is stored in Amazon S3 and organised as a medallion architecture with
-three layers. Table~\ref{tab:ds_services} lists the services involved.
-
-\begin{table}[h]
-\centering
-\small
-\begin{tabularx}{\textwidth}{l X}
-\toprule
-\textbf{Service} & \textbf{Role} \\
-\midrule
-Amazon S3 & Object storage for all layers of the data lake \\
-AWS Glue Data Catalog & Central metadata store: table definitions, schemas and partitions \\
-Amazon Athena & Serverless SQL on the files in S3, used for data quality checks and as query engine for the data warehouse layer \\
-\bottomrule
-\end{tabularx}
-\caption{Storage services}
-\label{tab:ds_services}
-\end{table}
+All data is stored in Amazon S3, organised in the bronze, silver and gold
+zones described in Section~\ref{sec:architecture}, catalogued in the AWS Glue
+Data Catalog and queried with Amazon Athena (Table~\ref{tab:components}).
 
 \paragraph{Amazon S3.} One bucket, \texttt{hslu-dwdl-weather-flights-team3}
 (region \texttt{us-east-1}), holds all layers as separate prefixes. Public
@@ -36,68 +21,34 @@ configuration and is read directly by Glue and Athena, so data does not have
 to be copied between systems. Glue job scripts are kept in the separate,
 AWS-managed bucket \texttt{aws-glue-assets-}\allowbreak\texttt{<account>-us-east-1}.
 
-\paragraph{Storage layers.}
-\begin{itemize}
-  \item \textbf{Bronze} (\texttt{bronze/}): raw data exactly as received from
-  the sources, append-only. It allows any later step to be repeated from the
-  original data.
-  \item \textbf{Silver} (\texttt{silver/}): cleaned, typed and deduplicated
-  data in UTC, one table per entity, registered in the Glue Data Catalog
-  database \texttt{wx\_silver}.
-  \item \textbf{Gold} (\texttt{gold/}): the data warehouse, a star schema
-  with two fact and four dimension tables and the KPIs for the Tableau
-  dashboards (Section~\ref{sec:ds_nsq}), registered in the database
-  \texttt{wx\_gold}. All gold tables are implemented and rebuilt daily by the
-  Glue workflow \texttt{gold-star-schema}.
-\end{itemize}
-Each layer is written only by the step before it: Lambda functions write
-bronze, Glue jobs write silver and gold. The IAM role of each function or job
-may only write to its own prefix (least privilege).
-
-Table~\ref{tab:ds_layout} shows the current layout of the bucket.
+Table~\ref{tab:ds_layout} shows the bronze prefixes; silver and gold tables
+are stored under \texttt{silver/<table>/} and \texttt{gold/<table>/} with the
+partitions listed in Table~\ref{tab:catalog_tags}.
 
 \begin{table}[h]
 \centering
 \small
-\begin{tabularx}{\textwidth}{l X l}
+\begin{tabularx}{\textwidth}{X l}
 \toprule
-\textbf{Layer} & \textbf{Prefix and partitions} & \textbf{Written by} \\
+\textbf{Prefix and partitions} & \textbf{Content} \\
 \midrule
-Bronze & \texttt{bronze/adsb\_lol/}\allowbreak\texttt{airport=/date=/hour=/} & Lambda, every 2 min \\
-Bronze & \texttt{bronze/ourairports/}\allowbreak\texttt{<dataset>/ingest\_date=/} & Lambda, monthly \\
-Bronze & \texttt{bronze/ourairports/}\allowbreak\texttt{\_manifests/ingest\_date=/} & Lambda, monthly \\
-Bronze & \texttt{bronze/airlabs/}\allowbreak\texttt{<direction>/airport=/date=/hour=/} & Lambda, every 4 h \\
-Bronze & \texttt{bronze/airlabs/}\allowbreak\texttt{\_manifests/date=/}, \texttt{\_state/} & Lambda, every 4 h \\
-Bronze & \texttt{bronze/open-meteo/}\allowbreak\texttt{airport=/date=/hour=/} & Lambda, hourly \\
-Silver & \texttt{silver/adsb\_positions/}\allowbreak\texttt{date=/airport\_icao=/} & Glue job, daily \\
-Silver & \texttt{silver/airlabs\_flight\_schedules/}\allowbreak\texttt{airport\_id=/operation\_date=/} & Glue job \\
-Silver & \texttt{silver/airlabs\_ingestion\_quality/}\allowbreak\texttt{snapshot\_date=/} & Glue job \\
-Silver & \texttt{silver/\_processed/airlabs/} (run markers) & Glue job \\
-Silver & \texttt{silver/open\_meteo\_weather/}\allowbreak\texttt{airport\_icao=/observation\_date=/} & Glue job \\
-Gold   & \texttt{gold/dim\_time/}, \texttt{gold/dim\_weather/}, \texttt{gold/dim\_airport/}, \texttt{gold/dim\_aircraft/} & Glue workflow, daily \\
-Gold   & \texttt{gold/fact\_flight/}, \texttt{gold/fact\_airport\_hour/} & Glue workflow, daily \\
+\texttt{bronze/adsb\_lol/}\allowbreak\texttt{airport=/date=/hour=/} & API responses \\
+\texttt{bronze/airlabs/}\allowbreak\texttt{<direction>/airport=/date=/hour=/} & Result pages \\
+\texttt{bronze/airlabs/}\allowbreak\texttt{\_manifests/date=/}, \texttt{\_state/} & Run manifests, airline state \\
+\texttt{bronze/open-meteo/}\allowbreak\texttt{airport=/date=/hour=/} & API responses, backfill \\
+\texttt{bronze/ourairports/}\allowbreak\texttt{<dataset>/ingest\_date=/} & CSV files \\
+\texttt{bronze/ourairports/}\allowbreak\texttt{\_manifests/ingest\_date=/} & Run manifests \\
+\texttt{silver/\_processed/airlabs/} & Processed AirLabs runs \\
 \bottomrule
 \end{tabularx}
-\caption{Layout of the S3 bucket}
+\caption{Bronze prefixes of the S3 bucket}
 \label{tab:ds_layout}
 \end{table}
 
-\paragraph{AWS Glue Data Catalog.} The catalog makes the files in S3 queryable
-as tables. Every silver and gold job registers its tables and new partitions
-itself when writing (databases \texttt{wx\_silver} and \texttt{wx\_gold};
-the gold jobs create \texttt{wx\_gold} if it does not exist), so no crawlers
-are needed. The bronze layer is not registered; it is only read by the silver
-jobs.
-
-\paragraph{Amazon Athena.} Athena runs SQL directly on the Parquet files via
-the catalog. It is billed by the amount of data scanned, which makes it cheap
-for the small data volumes of this project. The gold layer therefore stays
-as Parquet tables in S3 and is queried through Athena; no relational database
-(e.g.\ Amazon RDS) is operated, which also avoids the fixed cost of a running
-database instance.
-
-\paragraph{Technologies not used.} A relational database is not needed for the
-data lake layers, because Glue and Athena work directly on files in S3. A
+\paragraph{Technologies not used.} No relational database (e.g.\ Amazon RDS)
+is operated: Glue and Athena work directly on the files in S3, Athena is
+billed only by the data scanned, and the fixed cost of a running database
+instance is avoided. A
 NoSQL or vector database is not used: the project has no unstructured content
 (e.g.\ text or images) to search by similarity, and all analyses are
 aggregations over time, airport and weather class, which suit SQL on columnar
@@ -129,9 +80,8 @@ Silver and gold tables & Parquet & Columnar, compressed, typed; optimal for Athe
 \end{table}
 
 \begin{itemize}
-  \item \textbf{JSON and CSV in bronze:} the bronze layer keeps the format of
-  each source so that no information is lost and every response can be
-  reprocessed. A schema is applied only when reading (schema on read).
+  \item \textbf{JSON and CSV in bronze:} no information is lost, and every
+  response can be reprocessed (schema on read).
   \item \textbf{Parquet in silver and gold:} Parquet stores data by column
   with an explicit schema and data types. Athena and Spark read only the
   columns a query needs, which reduces query time and, because Athena charges
@@ -143,14 +93,11 @@ Silver and gold tables & Parquet & Columnar, compressed, typed; optimal for Athe
 
 \begin{itemize}
   \item \textbf{Partitioning:} all bronze and silver data is partitioned by
-  airport and date (Table~\ref{tab:ds_layout}). Queries and jobs that filter on
+  airport and date (Tables~\ref{tab:catalog_tags} and~\ref{tab:ds_layout}). Queries and jobs that filter on
   a day or an airport read only the matching folders (partition pruning); the
   incremental silver jobs replace only the partitions they rebuild. The gold
   tables are small (one row per airport and hour, or per flight) and are not
   partitioned.
-  \item \textbf{UTC throughout:} all timestamps and date partitions are in
-  UTC, so data from different sources can be joined without time zone
-  conversion. Local time is only derived for reporting.
   \item \textbf{Compact silver files:} bronze contains many small files
   (one per airport and poll, about 720 per airport and day). The daily silver
   job combines them into a few Parquet files per day and airport, which avoids
@@ -159,10 +106,6 @@ Silver and gold tables & Parquet & Columnar, compressed, typed; optimal for Athe
   required by the use case from the raw responses and drops records without
   value for the analysis (ground vehicles, records without position, outdated
   positions).
-  \item \textbf{Example volume:} for 6~November~2026 the silver table
-  \texttt{adsb\_positions} contains 7,697 positions of 790 distinct aircraft
-  for Zurich, 3,408 positions (640 aircraft) for Geneva and 1,121 positions
-  (373 aircraft) for Bern.
 \end{itemize}
 
 % ===========================================================================
@@ -258,32 +201,9 @@ model grid cell, \texttt{data\_source} (live or backfill),
 
 \subsection{Gold layer: star schema}
 
-The data warehouse is modelled as a star schema following Kimball
-\cite{kimball2013}. Figure~\ref{fig:ds_er} shows the implemented schema with
-two fact tables and four dimensions; Chapter~\ref{chap:dw} describes the
-model in detail.
-
-\begin{itemize}
-  \item \textbf{\texttt{fact\_airport\_hour}} (grain: one monitored airport and
-  one UTC hour): distinct aircraft in the polling radius and at low level
-  (ADS-B), scheduled arrivals and departures, delayed flights, average delay
-  and share of delayed flights (AirLabs), the clear-sky baseline and the
-  relative change of activity, plus the hourly weather measures. It answers
-  RQ1 and, grouped by airport tier, RQ2.
-  \item \textbf{\texttt{fact\_flight}} (grain: one departure or arrival at a
-  monitored airport, latest snapshot): scheduled, estimated and actual time,
-  delay and duration in minutes and status, from AirLabs. It answers RQ3.
-  \item \textbf{\texttt{dim\_airport}}: ICAO and IATA code, name, type, tier,
-  country, municipality, coordinates, elevation, runway count, longest runway,
-  monitoring radius and time zone (from OurAirports and the airport
-  configuration).
-  \item \textbf{\texttt{dim\_time}}: one row per UTC hour with date, year,
-  quarter, month, week, day, weekday, hour, weekend flag and season.
-  \item \textbf{\texttt{dim\_weather}}: WMO weather code, weather class
-  (clear, fog, rain, snow, thunderstorm), severity and adverse weather flag.
-  \item \textbf{\texttt{dim\_aircraft}}: ICAO 24-bit address, registration,
-  aircraft type and category of every aircraft seen by ADS-B.
-\end{itemize}
+Figure~\ref{fig:ds_er} shows the implemented star schema with two fact tables
+and four dimensions; the model and the grain of each table are explained in
+Section~\ref{sec:dw_modeling}.
 
 \paragraph{Keys.} All dimensions have a single-column key and a row with key
 \texttt{-1} for unknown members. \texttt{time\_key} is the hour as number

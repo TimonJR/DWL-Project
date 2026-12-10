@@ -15,18 +15,10 @@ dimensional model (Section~\ref{sec:dw_modeling}), its architecture
 
 \paragraph{Stakeholders and decision-makers.} The data warehouse serves the
 three personas of the business intelligence questions
-(Section~\ref{sec:intro_biquestions}):
-\begin{itemize}
-  \item \textbf{Lena, airline operations control}, plans reserve aircraft and
-  crews for days with forecast thunderstorms or snow (BQ1).
-  \item \textbf{Marco, capacity planning at a regional airport}, decides
-  whether investments in winter and low-visibility operations are justified
-  (BQ2).
-  \item \textbf{Sofia, aviation authority}, monitors under which weather
-  conditions delays increase at which airports (BQ3).
-\end{itemize}
-In addition, the project team uses the warehouse to monitor the completeness
-of the ingested data.
+(Section~\ref{sec:intro_biquestions}): airline operations control (BQ1),
+capacity planning at a regional airport (BQ2) and the aviation authority
+(BQ3). In addition, the project team uses it to monitor the completeness of
+the ingested data.
 
 \paragraph{KPIs, metrics and reports.} Table~\ref{tab:dw_kpis} maps each
 business question to its KPI and to the columns of the star schema that
@@ -97,22 +89,14 @@ which dimensions each fact table uses (bus matrix).
 
 \begin{itemize}
   \item \textbf{\texttt{fact\_airport\_hour}} is a periodic snapshot: one row
-  per monitored, active airport and UTC hour, also for hours without data.
-  Its measures come from three sources: ADS-B (\texttt{unique\_aircraft},
-  \texttt{low\_altitude\_aircraft}), AirLabs (\texttt{arrivals},
-  \texttt{departures}, \texttt{total\_flights}, \texttt{delayed\_flights},
-  \texttt{avg\_delay\_minutes}, \texttt{delayed\_flight\_pct}) and
-  Open-Meteo (temperature, precipitation, visibility, wind). The derived
-  measures \texttt{baseline\_aircraft} and \texttt{activity\_change\_pct}
-  answer RQ1. The key \texttt{airport\_hour\_key} is a hash of airport and
-  time key.
+  per monitored, active airport and UTC hour, also for hours without data. It
+  combines measures of ADS-B, AirLabs and Open-Meteo
+  (Figure~\ref{fig:ds_er}) and answers RQ1 and RQ2.
   \item \textbf{\texttt{fact\_flight}} is a transaction fact table: one row
-  per departure or arrival at a monitored airport in its latest known state,
-  with scheduled, estimated and actual time, \texttt{delay\_minutes},
-  \texttt{duration\_minutes} and \texttt{status}. Flight number, airline,
-  direction, origin and destination are kept as degenerate dimensions in the
-  fact table, since they have no further attributes. The key
-  \texttt{flight\_key} is a hash of the operating flight's identity.
+  per departure or arrival at a monitored airport in its latest known state.
+  It answers RQ3. Flight number, airline, direction, origin and destination
+  are kept as degenerate dimensions in the fact table, since they have no
+  further attributes.
 \end{itemize}
 
 \paragraph{Additivity of the measures.} Counts of flights
@@ -124,32 +108,16 @@ therefore averaged, not summed, over hours. Averages and percentages
 \texttt{activity\_change\_pct}) are non-additive; for larger selections they
 are recalculated from the flight-level data or averaged over hours.
 
-\paragraph{Dimensions.}
-\begin{itemize}
-  \item \textbf{\texttt{dim\_time}} (one row per UTC hour, 2026--2027) is
-  shared by both fact tables, so traffic, delays and weather can be compared
-  on the same time axis.
-  \item \textbf{\texttt{dim\_weather}} contains the 28 WMO codes and four
-  classes derived from measurements, with weather class, severity and the flag
-  \texttt{is\_adverse\_weather}. It is the main slicing dimension of all three
-  business questions.
-  \item \textbf{\texttt{dim\_airport}} contains all airports with an IATA code,
-  so that origin and destination of a flight can be resolved, and the
-  attributes of the monitored airports (tier, monitoring radius, time zone).
-  The tier is the grouping attribute for BQ2.
-  \item \textbf{\texttt{dim\_aircraft}} contains every aircraft seen by
-  ADS-B and links a flight to the aircraft that operated it (callsign match).
-\end{itemize}
-
-\paragraph{Keys, unknown members and history.} The dimension keys are natural
-or deterministic keys (hour as \texttt{yyyyMMddHH}, WMO code, CRC32 of the
-ICAO code, ICAO 24-bit address), so they do not change when the tables are
-rebuilt and fact rows always find their dimension row. Every dimension
-contains a member with key \texttt{-1} (``unknown''), so that no fact row is
-lost when a reference is missing. The dimensions are overwritten on every run
-(slowly changing dimension type~1): an airport tier or aircraft registration
-always shows its latest value. Historic versions are not needed for the
-business questions.
+\paragraph{Dimensions, keys and history.} The dimensions are conformed:
+\texttt{dim\_time} and \texttt{dim\_weather} put traffic, delays and weather
+on the same time axis and weather classes, \texttt{dim\_airport} provides the
+tier for BQ2 and resolves origin and destination of a flight, and
+\texttt{dim\_aircraft} links a flight to the aircraft that operated it. Their
+content is described in Section~\ref{sec:ds_tl}, their keys in
+Section~\ref{sec:ds_nsq}. The dimensions are overwritten on every run (slowly
+changing dimension type~1): an airport tier or aircraft registration always
+shows its latest value. Historic versions are not needed for the business
+questions.
 
 \paragraph{Example query.} The Weather Delay Difference of BQ3 is calculated
 in Athena from \texttt{fact\_flight} and two dimensions:
@@ -173,35 +141,17 @@ WHERE d.weather_class <> 'clear';
 
 The data warehouse uses the same serverless components as the data lake
 (Section~\ref{sec:architecture}); no separate database is operated
-(lakehouse approach):
-
-\begin{itemize}
-  \item \textbf{Storage:} each gold table is a folder of Parquet files under
-  \texttt{gold/<table>/} in the bucket \texttt{hslu-dwdl-weather-flights-team3}.
-  \item \textbf{Catalog:} the gold jobs register the tables in the Glue
-  database \texttt{wx\_gold} and create the database if it does not exist.
-  \item \textbf{Load processes:} three Glue Spark jobs
-  (\texttt{gold-dimensions}, \texttt{gold-fact-flight},
-  \texttt{gold-fact-airport-hour}) on Glue~5.0 with two G.1X workers. They run
-  in the Glue workflow \texttt{gold-star-schema}: a scheduled trigger starts
-  the dimension job daily at 05:45~UTC, after the silver jobs of the previous
-  day, and conditional triggers start each fact job only when the previous job
-  has succeeded. \texttt{gold-fact-airport-hour} runs last, because it reads
-  \texttt{fact\_flight}.
-  \item \textbf{Security:} the jobs run with the IAM role
-  \texttt{glue-gold-role}, which may read \texttt{silver/} and
-  \texttt{bronze/ourairports/} and read and write only \texttt{gold/}.
-  \item \textbf{Query and visualisation:} Amazon Athena queries the gold tables
-  through the catalog; Tableau connects to Athena and builds one dashboard view
-  per persona (Chapter~\ref{chap:dv}).
-  \item \textbf{Reproducibility:} the workflow definition, job settings and
-  IAM policy are versioned in \texttt{infrastructure/gold/}, the job scripts in
-  \texttt{transformation/gold/}.
-\end{itemize}
-
-This architecture keeps one copy of the data, costs nothing while it is not
-queried, and the jobs can be re-run at any time to rebuild the warehouse from
-the silver layer.
+(lakehouse approach). Each gold table is a folder of Parquet files under
+\texttt{gold/<table>/}, registered in the Glue database \texttt{wx\_gold}.
+The three gold jobs run in the Glue workflow \texttt{gold-star-schema}
+(Chapter~\ref{chap:dt}) with the IAM role \texttt{glue-gold-role}, which may
+read \texttt{silver/} and \texttt{bronze/ourairports/} and write only
+\texttt{gold/}. Athena queries the gold tables through the catalog, and
+Tableau connects to Athena (Chapter~\ref{chap:dv}). Workflow, job settings
+and IAM policy are versioned in \texttt{infrastructure/gold/}, the job
+scripts in \texttt{transformation/gold/}. This keeps one copy of the data,
+costs nothing while it is not queried, and the warehouse can be rebuilt from
+the silver layer at any time.
 
 % ===========================================================================
 \section{\label{sec:dw_preparation}Data Preparation}
@@ -223,24 +173,12 @@ Inputs are optional: if a silver table does not exist yet (e.g.\ no ADS-B
 data), the job continues with \texttt{NULL} values for the affected measures
 instead of failing. \texttt{dim\_time} is generated and needs no input.
 
-\paragraph{Transformation rules.} The rules are described in detail in
-Chapter~\ref{chap:dt}; for the warehouse, the most important ones are:
-\begin{itemize}
-  \item \textbf{Cleansing:} AirLabs records with status \texttt{invalid} are
-  excluded; only the newest snapshot per flight is kept, and codeshare records
-  are merged into one row per operating flight. Several weather observations
-  within an hour are combined into one row per airport and hour.
-  \item \textbf{Standardisation:} all times in UTC and as \texttt{time\_key}
-  \texttt{yyyyMMddHH}; airports identified by ICAO code (AirLabs IATA codes are
-  mapped through \texttt{dim\_airport}); units in the column names; unknown
-  references mapped to key \texttt{-1}.
-  \item \textbf{Enrichment:} each flight gets the weather of its airport in
-  the scheduled hour and, through a callsign match within $\pm$2~hours, the
-  ADS-B aircraft. Each airport-hour gets the low-level aircraft count, the
-  flight counts, the weather class and the clear-sky baseline (median of
-  the same airport, local weekday and local hour), from which
-  \texttt{activity\_change\_pct} is calculated.
-\end{itemize}
+\paragraph{Transformation rules.} The rules are described in
+Chapter~\ref{chap:dt}: cleansing (invalid AirLabs records excluded, newest
+snapshot per flight, codeshares merged, weather combined per hour),
+standardisation (UTC, ICAO codes, units in column names, unknown members) and
+enrichment (weather per flight and airport-hour, ADS-B aircraft per flight,
+clear-sky baseline).
 
 \paragraph{Loading strategy.} All gold tables are loaded with a \emph{full
 load}: on every run the job deletes the table folder and writes the table
@@ -263,9 +201,4 @@ collection period, the gold fact tables could be partitioned by date and
 loaded incrementally for the last days only, while keeping the baseline as a
 separate, periodically recalculated table (Section~\ref{sec:ds_sr}).
 
-\paragraph{Quality checks before loading.} With \texttt{--DRY\_RUN true}, each
-gold job shows every intermediate step, compares the result columns and types
-with the designed schema and writes nothing. In normal runs, the jobs stop with
-an error if a key is not unique, and log the number of rows, flights with a
-known delay, flights without weather, flights linked to an aircraft, and hours
-with ADS-B, AirLabs and weather data per airport.
+The quality checks of the gold jobs are described in Section~\ref{sec:ds_dq}.

@@ -45,46 +45,22 @@ tuned.
 \begin{table}[h]
 \centering
 \small
-\begin{tabularx}{\textwidth}{l l X X l}
+\begin{tabularx}{\textwidth}{l l X l l}
 \toprule
-\textbf{Source} & \textbf{Type} & \textbf{Content used} & \textbf{Access} & \textbf{Frequency} \\
+\textbf{Source} & \textbf{Type} & \textbf{Content used} & \textbf{Frequency} & \textbf{Code lead} \\
 \midrule
-adsb.lol & Dynamic & Aircraft within a radius of a point: hex, callsign, position, barometric altitude or ground status, vertical rate, ground speed & REST/JSON, no API key, ODbL licence & Every 2 min \\
-AirLabs & Dynamic & Flight schedules per airport (departures and arrivals): flight number, airline, scheduled, estimated and actual times, delay, status & REST/JSON, API key, max.\ 50 records per request, 150 requests per run & Every 4 h \\
-Open-Meteo & Dynamic & Current weather: WMO weather code, temperature, cloud cover, precipitation, rain, showers, snowfall, visibility, wind speed and direction (10--180\,m), gusts & REST/JSON, no API key, non-commercial use & Hourly \\
-OurAirports & Static & \texttt{airports.csv}, \texttt{countries.csv}, \texttt{runways.csv} & CSV download, public domain & Monthly \\
+adsb.lol & Dynamic & Aircraft within a radius of a point: hex, callsign, position, barometric altitude or ground status, vertical rate, ground speed & Every 2 min & Pascal Ingold \\
+AirLabs & Dynamic & Flight schedules per airport (departures and arrivals): flight number, airline, scheduled, estimated and actual times, delay, status & Every 4 h & Timon Reichmuth \\
+Open-Meteo & Dynamic & Current weather: WMO weather code, temperature, cloud cover, precipitation, rain, showers, snowfall, visibility, wind speed and direction, gusts & Hourly & \missing{name} \\
+OurAirports & Static & \texttt{airports.csv}, \texttt{countries.csv}, \texttt{runways.csv} & Monthly & Pascal Ingold \\
 \bottomrule
 \end{tabularx}
 \caption{Overview of the data sources}
 \label{tab:data_sources}
 \end{table}
 
-\paragraph{adsb.lol.} adsb.lol is a community-run ADS-B aggregator that
-collects transponder messages received by volunteer feeders. The radius
-endpoint returns all aircraft currently tracked within up to 250 nautical
-miles of a given coordinate. The API only returns the current state; there is
-no endpoint for historical positions or for lists of departures and arrivals.
-We therefore poll a fixed radius around each monitored airport every two
-minutes and store every response unchanged in the bronze layer.
-
-\paragraph{AirLabs.} AirLabs provides flight schedule and status information
-through a REST API with an API key. The schedules endpoint returns, per
-airport, a rolling window of about 10~hours of departures and arrivals with
-scheduled, estimated and actual times. Each flight is therefore captured in
-several snapshots, from which the latest state and the delay per flight are
-derived.
-
-\paragraph{Open-Meteo.} Open-Meteo provides weather forecasts and historical
-weather data for arbitrary coordinates without an API key. The ingestion
-requests the \texttt{current} block of the forecast endpoint for each
-airport's coordinates. In addition, the silver job accepts hourly backfill
-files in the same bronze prefix, which fill gaps and missing variables of the
-live data (Section~\ref{sec:ds_tl}). \missing{how and for which period the
-backfill files were loaded}.
-
-\paragraph{OurAirports.} OurAirports is a community-maintained open dataset
-of airports worldwide. It is downloaded as CSV and serves as master data for
-the airport dimension.
+Interfaces, authentication, rate limits and pagination of each source are
+documented in Section~\ref{sec:di_ds}.
 
 \subsubsection{Limitations of the Data Sources}
 
@@ -130,25 +106,27 @@ jobs.
 
 Table descriptions, owners and update frequencies are not stored as catalog
 parameters, but documented per table in Table~\ref{tab:catalog_tags}; the
-owners are the code leads in Table~\ref{tab:di_sources}.
+owners are the code leads in Table~\ref{tab:data_sources}. The table also
+shows the S3 partitions; the bronze prefixes are listed in
+Table~\ref{tab:ds_layout}.
 
 \begin{table}[h]
 \centering
 \footnotesize
-\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm} l l >{\raggedright\arraybackslash}X}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} >{\raggedright\arraybackslash}p{2.6cm} l >{\raggedright\arraybackslash}X}
 \toprule
-\textbf{Table} & \textbf{Source} & \textbf{Refresh} & \textbf{Upstream} \\
+\textbf{Table} & \textbf{Partitions} & \textbf{Refresh} & \textbf{Upstream} \\
 \midrule
-\texttt{wx\_silver.adsb\_positions} & adsb.lol & daily & \texttt{bronze/adsb\_lol} \\
-\texttt{wx\_silver.silver\_airlabs\_flight\_schedules} & AirLabs & per run & \texttt{bronze/airlabs} \\
-\texttt{wx\_silver.silver\_airlabs\_ingestion\_quality} & AirLabs & per run & \texttt{bronze/airlabs/\_manifests} \\
-\texttt{wx\_silver.silver\_open\_meteo\_weather} & Open-Meteo & \missing{schedule} & \texttt{bronze/open-meteo} \\
-\texttt{wx\_gold.dim\_*} & all & daily & silver tables, \texttt{bronze/ourairports} \\
-\texttt{wx\_gold.fact\_flight} & AirLabs & daily & AirLabs and weather silver, \texttt{dim\_airport} \\
-\texttt{wx\_gold.fact\_airport\_hour} & all & daily & silver tables, \texttt{fact\_flight}, dimensions \\
+\texttt{wx\_silver.adsb\_positions} & \texttt{date}, \texttt{airport\_icao} & daily & \texttt{bronze/adsb\_lol} \\
+\texttt{wx\_silver.silver\_airlabs\_flight\_schedules} & \texttt{airport\_id}, \texttt{operation\_date} & per run & \texttt{bronze/airlabs} \\
+\texttt{wx\_silver.silver\_airlabs\_ingestion\_quality} & \texttt{snapshot\_date} & per run & \texttt{bronze/airlabs/\_manifests} \\
+\texttt{wx\_silver.silver\_open\_meteo\_weather} & \texttt{airport\_icao}, \texttt{observation\_date} & \missing{schedule} & \texttt{bronze/open-meteo} \\
+\texttt{wx\_gold.dim\_*} & none & daily & silver tables, \texttt{bronze/ourairports} \\
+\texttt{wx\_gold.fact\_flight} & none & daily & AirLabs and weather silver, \texttt{dim\_airport} \\
+\texttt{wx\_gold.fact\_airport\_hour} & none & daily & silver tables, \texttt{fact\_flight}, dimensions \\
 \bottomrule
 \end{tabularx}
-\caption{Tables of the data lake with source, refresh and upstream tables}
+\caption{Tables of the data lake with partitions, refresh and upstream data}
 \label{tab:catalog_tags}
 \end{table}
 
@@ -232,6 +210,7 @@ Query & Amazon Athena & SQL on the silver and gold zones, interface for Tableau 
 Visualisation & Tableau & One dashboard view per persona \\
 Monitoring & Amazon CloudWatch & Logs of all functions and jobs \\
 Security & AWS IAM & One role per function or job with least-privilege permissions \\
+Versioning & GitHub & Code, schedules and IAM policies; single source of truth \\
 \bottomrule
 \end{tabularx}
 \caption{Components of the system}
@@ -256,47 +235,29 @@ as prefixes in the bucket \texttt{hslu-dwdl-weather-flights-team3}:
 
 \begin{itemize}
   \item \textbf{Bronze} (\texttt{bronze/}): raw API responses exactly as
-  received, append-only, one prefix per source, partitioned by airport, date
-  and hour (OurAirports: by ingestion date). Written only by the ingestion
-  functions.
+  received, append-only, one prefix per source. Written only by the ingestion
+  functions; it allows every later step to be repeated from the original data.
   \item \textbf{Silver} (\texttt{silver/}): cleaned, typed and deduplicated
   data in UTC, one table per entity: aircraft positions, flight schedules and
-  their ingestion quality, and weather observations per airport. Partitioned
-  by airport and date.
+  their ingestion quality, and weather observations per airport.
   \item \textbf{Gold} (\texttt{gold/}): the star schema (fact and dimension
-  tables) with the KPIs for the dashboards. The tables are small and rebuilt
-  completely every day; they are not partitioned.
+  tables) with the KPIs for the dashboards, rebuilt completely every day.
 \end{itemize}
 
 Each zone is written by the step before it, so every value in the gold zone
 can be traced back to a raw file (Section~\ref{sec:data_sources}). The only
 exception is the OurAirports master data, which the dimension job reads
-directly from bronze (Section~\ref{sec:ds_sr}). The bucket layout is shown in
-Table~\ref{tab:ds_layout}.
+directly from bronze, since this static master data needs no cleaning beyond
+what the dimension job does. Partitions are listed in
+Tables~\ref{tab:catalog_tags} and~\ref{tab:ds_layout}.
 
-\subsubsection*{File Formats}
+\subsubsection*{File Formats and Catalog Service}
 
-\begin{itemize}
-  \item \textbf{Bronze:} JSON for the API responses, gzip-compressed for
-  adsb.lol and Open-Meteo, uncompressed for AirLabs (one file per result page
-  with a small metadata file), and CSV for OurAirports. Keeping the original
-  format allows the data to be reprocessed if the transformation logic
-  changes.
-  \item \textbf{Silver and gold:} Apache Parquet with Snappy compression.
-  Parquet is a columnar format: Athena reads only the columns a query needs,
-  which reduces both query time and cost, since Athena charges by the amount
-  of data scanned. Combined with partitioning, queries for a single airport or
-  day read only a small fraction of the data.
-\end{itemize}
-
-\subsubsection*{Catalog Service}
-
-The AWS Glue Data Catalog is the central metadata store, with one database
-per zone (\texttt{wx\_silver}, \texttt{wx\_gold}). The Glue jobs register
-their tables with explicit schemas and add new partitions when writing.
-Athena and Tableau access the data through these catalog tables. Metadata,
-schema evolution policy and lineage are described in
-Section~\ref{sec:data_sources}.
+The bronze zone keeps the original format of each source (JSON, CSV); silver
+and gold use Apache Parquet with Snappy compression
+(Section~\ref{sec:ds_rd}). The AWS Glue Data Catalog is the central metadata
+store through which Athena and Tableau access the tables
+(Section~\ref{sec:data_sources}).
 
 \subsubsection*{Core Compute Engines}
 
@@ -318,18 +279,9 @@ Section~\ref{sec:data_sources}.
 \subsubsection*{Streaming versus Batch Ingestion}
 
 None of the sources offers a push-based stream; all of them must be polled.
-The system therefore uses scheduled batch ingestion with different
-frequencies:
-
-\begin{itemize}
-  \item adsb.lol is polled every two minutes (micro-batch). This frequency is
-  high enough to observe each take-off and landing at least once, while
-  keeping the number of requests moderate.
-  \item AirLabs is polled every four hours. Since a response covers about
-  10~hours ahead, every flight is captured in at least two snapshots.
-  \item Open-Meteo is called every hour at minute 15.
-  \item OurAirports is downloaded monthly.
-\end{itemize}
+The system therefore uses scheduled batch ingestion, with intervals from two
+minutes (adsb.lol, micro-batch) to one month (OurAirports) that match how
+often the data of each source changes (Section~\ref{sec:di_etl}).
 
 The transformations run as batches: the ADS-B silver job processes the
 previous day, the AirLabs and Open-Meteo silver jobs process the data of the
