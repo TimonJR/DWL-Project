@@ -32,7 +32,7 @@ OurAirports & CSV files from \texttt{github.com/}\allowbreak\texttt{davidmeggins
   \item \textbf{adsb.lol} returns the poll time and an array \texttt{ac} with
   one entry per aircraft (e.g.\ \texttt{hex}, \texttt{flight},
   \texttt{alt\_baro}, \texttt{gs}, \texttt{lat}, \texttt{lon},
-  \texttt{seen\_pos}). The proposal planned OpenSky Network as flight data
+  \texttt{seen\_pos}). The proposal planned OpenSky Network \cite{opensky_api} as flight data
   source; OpenSky blocks requests from AWS, so adsb.lol, which was tested
   successfully from Lambda, replaced it.
   \item \textbf{AirLabs} returns a rolling window of about 10~hours of
@@ -40,14 +40,14 @@ OurAirports & CSV files from \texttt{github.com/}\allowbreak\texttt{davidmeggins
   \texttt{total\_items}), it is repeated per operating airline, most frequent
   first; airlines seen in earlier runs are remembered in
   \texttt{bronze/airlabs/\_state/}.
-  \item \textbf{Open-Meteo} is queried for \texttt{weather\_code},
+  \item \textbf{Open-Meteo} \cite{openmeteo_docs} is queried for \texttt{weather\_code},
   temperature, cloud cover, rain, showers, snowfall, precipitation,
   visibility, wind speed and direction at 10--180~m and gusts; the
   \texttt{current} block contains the latest 15-minute model values. In
   addition, hourly backfill files in the same bronze prefix fill gaps of the
   live data (Section~\ref{sec:ds_tl}). \missing{how and for which period the
   backfill files were loaded}.
-  \item \textbf{OurAirports} provides coordinates, type and runways. The
+  \item \textbf{OurAirports} \cite{ourairports_data} provides coordinates, type and runways. The
   airport tiers are verified manually, since type and runway count alone are
   not a reliable indicator (e.g.\ Munich is a hub with two runways).
 \end{itemize}

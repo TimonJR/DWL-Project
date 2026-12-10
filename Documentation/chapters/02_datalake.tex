@@ -179,7 +179,8 @@ therefore tracked on three levels:
 \subsection{Architecture}
 \label{sec:architecture}
 
-Figure~\ref{fig:architecture} shows the overall system. Data is collected from
+Figure~\ref{fig:architecture} shows the overall system, which follows common
+patterns for data pipelines on AWS \cite{eagar2023}. Data is collected from
 the source APIs by scheduled Lambda functions, stored in a layered data lake
 on Amazon S3, transformed by AWS Glue Spark jobs and queried with Amazon
 Athena. The gold layer serves as the data warehouse and is visualised in

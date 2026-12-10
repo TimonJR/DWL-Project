@@ -16,7 +16,7 @@ Data Catalog and queried with Amazon Athena (Table~\ref{tab:components}).
 access is blocked. No lifecycle rules are defined: given the small volume of
 data, all objects stay in the S3 Standard storage class for the project
 period. Bronze objects are never overwritten, since every file name contains
-its ingestion time. S3 was chosen because it stores any file format at low cost, scales without
+its ingestion time. S3 \cite{aws_s3_docs} was chosen because it stores any file format at low cost, scales without
 configuration and is read directly by Glue and Athena, so data does not have
 to be copied between systems. Glue job scripts are kept in the separate,
 AWS-managed bucket \texttt{aws-glue-assets-}\allowbreak\texttt{<account>-us-east-1}.
