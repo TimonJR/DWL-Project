@@ -21,29 +21,10 @@ configuration and is read directly by Glue and Athena, so data does not have
 to be copied between systems. Glue job scripts are kept in the separate,
 AWS-managed bucket \texttt{aws-glue-assets-}\allowbreak\texttt{<account>-us-east-1}.
 
-Table~\ref{tab:ds_layout} shows the bronze prefixes; silver and gold tables
-are stored under \texttt{silver/<table>/} and \texttt{gold/<table>/} with the
-partitions listed in Table~\ref{tab:catalog_tags}.
-
-\begin{table}[h]
-\centering
-\small
-\begin{tabularx}{\textwidth}{X l}
-\toprule
-\textbf{Prefix and partitions} & \textbf{Content} \\
-\midrule
-\texttt{bronze/adsb\_lol/}\allowbreak\texttt{airport=/date=/hour=/} & API responses \\
-\texttt{bronze/airlabs/}\allowbreak\texttt{<direction>/airport=/date=/hour=/} & Result pages \\
-\texttt{bronze/airlabs/}\allowbreak\texttt{\_manifests/date=/}, \texttt{\_state/} & Run manifests, airline state \\
-\texttt{bronze/open-meteo/}\allowbreak\texttt{airport=/date=/hour=/} & API responses, backfill \\
-\texttt{bronze/ourairports/}\allowbreak\texttt{<dataset>/ingest\_date=/} & CSV files \\
-\texttt{bronze/ourairports/}\allowbreak\texttt{\_manifests/ingest\_date=/} & Run manifests \\
-\texttt{silver/\_processed/airlabs/} & Processed AirLabs runs \\
-\bottomrule
-\end{tabularx}
-\caption{Bronze prefixes of the S3 bucket}
-\label{tab:ds_layout}
-\end{table}
+Silver and gold tables are stored under \texttt{silver/<table>/} and
+\texttt{gold/<table>/} with the partitions listed in
+Table~\ref{tab:catalog_tags}; the bronze prefixes are listed in
+Table~\ref{tab:ds_layout} in Appendix~\ref{chap:apx_exp_data}.
 
 \paragraph{Technologies not used.} No relational database (e.g.\ Amazon RDS)
 is operated: Glue and Athena work directly on the files in S3, Athena is
@@ -112,92 +93,22 @@ Silver and gold tables & Parquet & Columnar, compressed, typed; optimal for Athe
 \section{\label{sec:ds_nsq}Database Design}
 % ===========================================================================
 
-\subsection{Silver layer: \texttt{adsb\_positions}}
+\subsection{Silver layer}
 
-The silver table \texttt{wx\_silver.adsb\_positions} contains one row per
-aircraft and poll (Table~\ref{tab:ds_positions}). Its natural key is the
-combination of \texttt{hex} and \texttt{obs\_ts}; the silver job removes
-duplicates on this key.
-
-\begin{table}[h]
-\centering
-\small
-\begin{tabularx}{\textwidth}{l l X}
-\toprule
-\textbf{Column} & \textbf{Type} & \textbf{Description} \\
-\midrule
-\texttt{obs\_ts} & timestamp & Time of the position (UTC), poll time minus age of the position \\
-\texttt{poll\_ts} & timestamp & Time of the API response (UTC) \\
-\texttt{hex} & string & ICAO 24-bit address of the aircraft \\
-\texttt{callsign} & string & Callsign, trimmed \\
-\texttt{registration} & string & Aircraft registration \\
-\texttt{aircraft\_type} & string & Aircraft type code \\
-\texttt{category} & string & Emitter category (e.g.\ A3: large aircraft) \\
-\texttt{message\_type} & string & Type of ADS-B message \\
-\texttt{on\_ground} & boolean & Aircraft is on the ground \\
-\texttt{alt\_baro\_ft} & int & Barometric altitude in feet, \texttt{NULL} on the ground \\
-\texttt{ground\_speed\_kt} & double & Ground speed in knots \\
-\texttt{baro\_rate\_fpm} & double & Vertical rate in feet per minute \\
-\texttt{track\_deg} & double & Track over ground in degrees \\
-\texttt{lat}, \texttt{lon} & double & Position \\
-\texttt{dist\_nm} & double & Distance from the airport in NM \\
-\texttt{dir\_deg} & double & Direction from the airport in degrees \\
-\texttt{db\_flags} & int & Flags of the aircraft database (e.g.\ privacy list) \\
-\texttt{source\_file} & string & Lineage: originating bronze file \\
-\texttt{ingestion\_ts} & timestamp & Lineage: ingestion time of that file \\
-\texttt{schema\_version} & int & Version of the table schema \\
-\texttt{date} & string & Partition: day (UTC) \\
-\texttt{airport\_icao} & string & Partition: airport \\
-\bottomrule
-\end{tabularx}
-\caption{Schema of \texttt{wx\_silver.adsb\_positions}}
-\label{tab:ds_positions}
-\end{table}
-
-\subsection{Silver layer: AirLabs and Open-Meteo}
-
-\paragraph{\texttt{wx\_silver.silver\_airlabs\_flight\_schedules}} contains one
-row per flight, airport, direction and ingestion run (snapshot). Its columns
-are grouped as follows:
+The silver layer contains one table per entity, each with a natural key on
+which the silver jobs remove duplicates:
 \begin{itemize}
-  \item \textbf{Flight:} \texttt{flight\_iata}, \texttt{flight\_icao},
-  \texttt{flight\_number}, airline codes, codeshare columns
-  (\texttt{cs\_airline\_iata}, \texttt{cs\_flight\_iata},
-  \texttt{is\_codeshare}, \texttt{operating\_flight\_iata}),
-  \texttt{aircraft\_icao}, \texttt{flight\_status}.
-  \item \textbf{Departure and arrival:} IATA and ICAO airport codes, terminal,
-  gate, scheduled, estimated and actual time (UTC), delay in minutes;
-  \texttt{duration\_minutes}.
-  \item \textbf{Operation at the monitored airport:}
-  \texttt{operation\_type} (departure or arrival),
-  \texttt{scheduled\_time\_utc}, \texttt{operation\_hour\_utc},
-  \texttt{delay\_minutes}, \texttt{is\_delayed\_15min}.
-  \item \textbf{Quality and lineage:} \texttt{data\_quality\_status},
-  \texttt{data\_quality\_issues}, \texttt{snapshot\_timestamp\_utc},
-  \texttt{run\_id}, \texttt{bronze\_key}.
-  \item \textbf{Partitions:} \texttt{airport\_id} (IATA code) and
-  \texttt{operation\_date}.
+  \item \texttt{adsb\_positions}: one row per aircraft and poll
+  (\texttt{hex}, \texttt{obs\_ts});
+  \item \texttt{silver\_airlabs\_flight\_schedules}: one row per flight,
+  airport, direction and ingestion run (snapshot);
+  \item \texttt{silver\_airlabs\_ingestion\_quality}: one row per run, airport
+  and direction;
+  \item \texttt{silver\_open\_meteo\_weather}: one row per airport and
+  observation time.
 \end{itemize}
-
-\paragraph{\texttt{wx\_silver.silver\_airlabs\_ingestion\_quality}} contains one
-row per run, airport and direction: records and operating flights retrieved,
-total reported by the API, requests used, whether the query was split by
-airline, airlines still capped, whether the budget was exhausted, the flag
-\texttt{is\_potentially\_incomplete} and the number of invalid and incomplete
-records. Partition: \texttt{snapshot\_date}.
-
-\paragraph{\texttt{wx\_silver.silver\_open\_meteo\_weather}} contains one row
-per airport and observation time (\texttt{observation\_ts}, UTC) with the
-interval of the observation (\texttt{interval\_s}), all requested weather
-variables (\texttt{weather\_code}, \texttt{temperature\_2m},
-\texttt{cloud\_cover}, \texttt{rain}, \texttt{showers}, \texttt{snowfall},
-\texttt{precipitation}, \texttt{visibility}, wind speed and direction at four
-heights, \texttt{wind\_gusts\_10m}), the coordinates and elevation of the
-model grid cell, \texttt{data\_source} (live or backfill),
-\texttt{filled\_from\_backfill}, and the lineage columns
-\texttt{source\_file}, \texttt{ingestion\_ts}, \texttt{processed\_at},
-\texttt{job\_run\_id} and \texttt{schema\_version}. Partitions:
-\texttt{airport\_icao} and \texttt{observation\_date}.
+All silver tables carry lineage columns (Section~\ref{sec:data_sources}). The
+complete schemas are documented in Appendix~\ref{sec:apx_silver}.
 
 \subsection{Gold layer: star schema}
 

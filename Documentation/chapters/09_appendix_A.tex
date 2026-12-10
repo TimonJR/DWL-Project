@@ -1,17 +1,162 @@
 \cleardoublepage%
-\refstepcounter{chapter}%
 \phantomsection
-\chapter[Appendix A - If Needed]{\label{chap:apx_exp_data}Appendix  - if Needed\chaptermark{Appendix A}}%
+\chapter[Appendix A - Supplementary Material]{\label{chap:apx_exp_data}Appendix - Supplementary Material\chaptermark{Appendix A}}%
 \chaptermark{Appendix A}%
-  
-The first appendix is here. The purpose of appendices is to keep the main part of the document clear and readable. There can be many appendices, everyone should form an integral part. The following should be considered as the candidates to build appendices:
 
-\begin{tight_itemize}
-    \item Multi-page tables disturbing the reading with important information which you want to include in your manuscript;
-    \item detailed schematics for which you provided a simplified version in text (you can refer to the more complex scheme in an Appendix and only show the simplified scheme inside the main text).
-    \item important pieces of code allowing for validation of the results. Most of the code will probably go to the git repository anyway.
-    \item multiple figures of some properties, showing that the solution described in the manuscript is capable of calculating the properties shown in an Appendix, but the values in figures do not have the crucial significance for the research/engineering plot line of your manuscript.
-\end{tight_itemize}
+This appendix contains details that support the main text but are not needed
+to follow it.
+
+\section{\label{sec:apx_bronze}Ingestion Functions and Bronze Layout}
+
+Table~\ref{tab:di_functions} lists the Lambda functions with their schedules
+and output (Section~\ref{sec:di_etl}); Table~\ref{tab:ds_layout} lists all
+bronze prefixes (Section~\ref{sec:ds_dssl}).
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.5cm} >{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Lambda function} & \textbf{Schedule} & \textbf{Bronze output} \\
+\midrule
+\texttt{adsb-lol-ingestion} & every 2~min & \texttt{bronze/adsb\_lol/}\allowbreak\texttt{airport=<ICAO>/}\allowbreak\texttt{date=/hour=/}\allowbreak\texttt{adsb\_lol\_<ICAO>\_<ts>.json.gz}, with S3 metadata (source, airport, ingestion time) \\
+\texttt{airlabs-bronze-}\allowbreak\texttt{ingest} & every 4~h (00, 04, \ldots, 20 Europe/Zurich, until 9~Jan~2027) & \texttt{bronze/airlabs/}\allowbreak\texttt{<direction>/airport=<IATA>/}\allowbreak\texttt{date=/hour=/}\allowbreak\texttt{<ts>\_<run>\_<airline>\_p<page>.json}, each page written immediately with a \texttt{.meta.json}; one manifest per run in \texttt{\_manifests/} \\
+\texttt{Data\_Ingestion\_}\allowbreak\texttt{Openmeteo} & hourly at minute 15 & \texttt{bronze/open-meteo/}\allowbreak\texttt{airport=<ICAO>/}\allowbreak\texttt{date=/hour=/}\allowbreak\texttt{open-meteo\_<ICAO>\_<ts>.json.gz}, with S3 metadata \\
+\texttt{ourairports-}\allowbreak\texttt{ingestion} & monthly, 1st day 03:00~UTC & \texttt{bronze/ourairports/}\allowbreak\texttt{<dataset>/}\allowbreak\texttt{ingest\_date=/}\allowbreak\texttt{<dataset>.csv}, validated; one manifest per run \\
+\bottomrule
+\end{tabularx}
+\caption{Ingestion functions, schedules and bronze output}
+\label{tab:di_functions}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{X l}
+\toprule
+\textbf{Prefix and partitions} & \textbf{Content} \\
+\midrule
+\texttt{bronze/adsb\_lol/}\allowbreak\texttt{airport=/date=/hour=/} & API responses \\
+\texttt{bronze/airlabs/}\allowbreak\texttt{<direction>/airport=/date=/hour=/} & Result pages \\
+\texttt{bronze/airlabs/}\allowbreak\texttt{\_manifests/date=/}, \texttt{\_state/} & Run manifests, airline state \\
+\texttt{bronze/open-meteo/}\allowbreak\texttt{airport=/date=/hour=/} & API responses, backfill \\
+\texttt{bronze/ourairports/}\allowbreak\texttt{<dataset>/ingest\_date=/} & CSV files \\
+\texttt{bronze/ourairports/}\allowbreak\texttt{\_manifests/ingest\_date=/} & Run manifests \\
+\texttt{silver/\_processed/airlabs/} & Processed AirLabs runs \\
+\bottomrule
+\end{tabularx}
+\caption{Bronze prefixes of the S3 bucket}
+\label{tab:ds_layout}
+\end{table}
+
+\section{\label{sec:apx_silver}Schemas of the Silver Tables}
+
+\subsection*{\texttt{wx\_silver.adsb\_positions}}
+
+The silver table \texttt{wx\_silver.adsb\_positions} contains one row per
+aircraft and poll (Table~\ref{tab:ds_positions}). Its natural key is the
+combination of \texttt{hex} and \texttt{obs\_ts}; the silver job removes
+duplicates on this key.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Column} & \textbf{Type} & \textbf{Description} \\
+\midrule
+\texttt{obs\_ts} & timestamp & Time of the position (UTC), poll time minus age of the position \\
+\texttt{poll\_ts} & timestamp & Time of the API response (UTC) \\
+\texttt{hex} & string & ICAO 24-bit address of the aircraft \\
+\texttt{callsign} & string & Callsign, trimmed \\
+\texttt{registration} & string & Aircraft registration \\
+\texttt{aircraft\_type} & string & Aircraft type code \\
+\texttt{category} & string & Emitter category (e.g.\ A3: large aircraft) \\
+\texttt{message\_type} & string & Type of ADS-B message \\
+\texttt{on\_ground} & boolean & Aircraft is on the ground \\
+\texttt{alt\_baro\_ft} & int & Barometric altitude in feet, \texttt{NULL} on the ground \\
+\texttt{ground\_speed\_kt} & double & Ground speed in knots \\
+\texttt{baro\_rate\_fpm} & double & Vertical rate in feet per minute \\
+\texttt{track\_deg} & double & Track over ground in degrees \\
+\texttt{lat}, \texttt{lon} & double & Position \\
+\texttt{dist\_nm} & double & Distance from the airport in NM \\
+\texttt{dir\_deg} & double & Direction from the airport in degrees \\
+\texttt{db\_flags} & int & Flags of the aircraft database (e.g.\ privacy list) \\
+\texttt{source\_file} & string & Lineage: originating bronze file \\
+\texttt{ingestion\_ts} & timestamp & Lineage: ingestion time of that file \\
+\texttt{schema\_version} & int & Version of the table schema \\
+\texttt{date} & string & Partition: day (UTC) \\
+\texttt{airport\_icao} & string & Partition: airport \\
+\bottomrule
+\end{tabularx}
+\caption{Schema of \texttt{wx\_silver.adsb\_positions}}
+\label{tab:ds_positions}
+\end{table}
+
+
+\subsection*{\texttt{wx\_silver.silver\_airlabs\_flight\_schedules}}
+Contains one
+row per flight, airport, direction and ingestion run (snapshot). Its columns
+are grouped as follows:
+\begin{itemize}
+  \item \textbf{Flight:} \texttt{flight\_iata}, \texttt{flight\_icao},
+  \texttt{flight\_number}, airline codes, codeshare columns
+  (\texttt{cs\_airline\_iata}, \texttt{cs\_flight\_iata},
+  \texttt{is\_codeshare}, \texttt{operating\_flight\_iata}),
+  \texttt{aircraft\_icao}, \texttt{flight\_status}.
+  \item \textbf{Departure and arrival:} IATA and ICAO airport codes, terminal,
+  gate, scheduled, estimated and actual time (UTC), delay in minutes;
+  \texttt{duration\_minutes}.
+  \item \textbf{Operation at the monitored airport:}
+  \texttt{operation\_type} (departure or arrival),
+  \texttt{scheduled\_time\_utc}, \texttt{operation\_hour\_utc},
+  \texttt{delay\_minutes}, \texttt{is\_delayed\_15min}.
+  \item \textbf{Quality and lineage:} \texttt{data\_quality\_status},
+  \texttt{data\_quality\_issues}, \texttt{snapshot\_timestamp\_utc},
+  \texttt{run\_id}, \texttt{bronze\_key}.
+  \item \textbf{Partitions:} \texttt{airport\_id} (IATA code) and
+  \texttt{operation\_date}.
+\end{itemize}
+
+\subsection*{\texttt{wx\_silver.silver\_airlabs\_ingestion\_quality}}
+Contains one
+row per run, airport and direction: records and operating flights retrieved,
+total reported by the API, requests used, whether the query was split by
+airline, airlines still capped, whether the budget was exhausted, the flag
+\texttt{is\_potentially\_incomplete} and the number of invalid and incomplete
+records. Partition: \texttt{snapshot\_date}.
+
+\subsection*{\texttt{wx\_silver.silver\_open\_meteo\_weather}}
+Contains one row
+per airport and observation time (\texttt{observation\_ts}, UTC) with the
+interval of the observation (\texttt{interval\_s}), all requested weather
+variables (\texttt{weather\_code}, \texttt{temperature\_2m},
+\texttt{cloud\_cover}, \texttt{rain}, \texttt{showers}, \texttt{snowfall},
+\texttt{precipitation}, \texttt{visibility}, wind speed and direction at four
+heights, \texttt{wind\_gusts\_10m}), the coordinates and elevation of the
+model grid cell, \texttt{data\_source} (live or backfill),
+\texttt{filled\_from\_backfill}, and the lineage columns
+\texttt{source\_file}, \texttt{ingestion\_ts}, \texttt{processed\_at},
+\texttt{job\_run\_id} and \texttt{schema\_version}. Partitions:
+\texttt{airport\_icao} and \texttt{observation\_date}.
+
+\section{\label{sec:apx_query}Example Query}
+
+The Weather Delay Difference of BQ3 (Table~\ref{tab:dw_kpis}) is calculated
+in Athena from \texttt{fact\_flight} and two dimensions:
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize, language=SQL, breaklines=true]
+WITH d AS (
+  SELECT a.iata_code, w.weather_class, AVG(f.delay_minutes) AS avg_delay
+  FROM wx_gold.fact_flight f
+  JOIN wx_gold.dim_airport a ON f.airport_key = a.airport_key
+  JOIN wx_gold.dim_weather w ON f.weather_key = w.weather_key
+  WHERE f.direction = 'departure' AND f.delay_minutes IS NOT NULL
+  GROUP BY a.iata_code, w.weather_class)
+SELECT d.iata_code, d.weather_class,
+       d.avg_delay - c.avg_delay AS weather_delay_difference
+FROM d JOIN d c ON c.iata_code = d.iata_code AND c.weather_class = 'clear'
+WHERE d.weather_class <> 'clear';
+\end{lstlisting}
 
 \chapter[Appendix - Project Evaluation Grid ]{\label{chap:apx_b}Appendix  - Project Evaluation Grid\chaptermark{Appendix B}}%
 \chaptermark{Appendix B}%

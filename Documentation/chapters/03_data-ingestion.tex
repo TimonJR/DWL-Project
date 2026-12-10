@@ -66,28 +66,13 @@ Zurich (LSZH, hub), Geneva (LSGG, large) and Bern (LSZB, regional).
 Ingestion follows a scheduled batch pattern (Section~\ref{sec:architecture}):
 EventBridge Scheduler triggers one Python~3.12 Lambda function per source at an
 interval that matches how often its data changes, and the function writes the
-raw response unchanged to the bronze layer (Table~\ref{tab:di_functions}).
+raw response unchanged to the bronze layer; function names, schedules and
+bronze paths are listed in Table~\ref{tab:di_functions} in
+Appendix~\ref{chap:apx_exp_data}.
 Each function has its own IAM role that may only write to its own bronze
 prefix; all times are UTC. One Glue Spark job per source then transforms the
 new bronze files into the silver layer (Chapter~\ref{chap:dt}).
 Figure~\ref{fig:di_workflow} shows the workflow.
-
-\begin{table}[h]
-\centering
-\footnotesize
-\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.5cm} >{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}X}
-\toprule
-\textbf{Lambda function} & \textbf{Schedule} & \textbf{Bronze output} \\
-\midrule
-\texttt{adsb-lol-ingestion} & every 2~min & \texttt{bronze/adsb\_lol/}\allowbreak\texttt{airport=<ICAO>/}\allowbreak\texttt{date=/hour=/}\allowbreak\texttt{adsb\_lol\_<ICAO>\_<ts>.json.gz}, with S3 metadata (source, airport, ingestion time) \\
-\texttt{airlabs-bronze-ingest} & every 4~h (00, 04, \ldots, 20 Europe/Zurich, until 9~Jan~2027) & \texttt{bronze/airlabs/}\allowbreak\texttt{<direction>/airport=<IATA>/}\allowbreak\texttt{date=/hour=/}\allowbreak\texttt{<ts>\_<run>\_<airline>\_p<page>.json}, each page written immediately with a \texttt{.meta.json}; one manifest per run in \texttt{\_manifests/} \\
-\texttt{Data\_Ingestion\_}\allowbreak\texttt{Openmeteo} & hourly at minute 15 & \texttt{bronze/open-meteo/}\allowbreak\texttt{airport=<ICAO>/}\allowbreak\texttt{date=/hour=/}\allowbreak\texttt{open-meteo\_<ICAO>\_<ts>.json.gz}, with S3 metadata \\
-\texttt{ourairports-ingestion} & monthly, 1st day 03:00~UTC & \texttt{bronze/ourairports/}\allowbreak\texttt{<dataset>/}\allowbreak\texttt{ingest\_date=/}\allowbreak\texttt{<dataset>.csv}, validated; one manifest per run \\
-\bottomrule
-\end{tabularx}
-\caption{Ingestion functions, schedules and bronze output}
-\label{tab:di_functions}
-\end{table}
 
 \begin{figure}[h]
 \centering

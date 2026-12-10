@@ -27,43 +27,24 @@ Bern (regional).
 \section{\label{sec:intro_motivation}Motivation}%
 % ===========================================================================
 
-Weather is one of the main sources of capacity reductions and delays in
-European aviation. Thunderstorms, snow or low visibility at a single airport
-can reduce its throughput and cause delays that propagate to connected
-airports across the network \cite{eurocontrol_weather, prr2025, bombelli2023}.
-From a business perspective, these delays impose substantial operational costs
-and negatively affect passengers and network predictability
-\cite{eurocontrol_snapshot44}. The costs arise from additional aircraft and
-crew utilisation, fuel consumption, passenger care and other operational
-consequences. Anticipating how strongly a given weather situation will affect
-an airport is therefore directly relevant for airline operations control,
+Thunderstorms, snow or low visibility at a single airport reduce its
+throughput and cause delays that propagate across the network
+\cite{eurocontrol_weather, prr2025, bombelli2023}. These delays cause
+substantial costs for aircraft and crew utilisation, fuel and passenger care
+\cite{eurocontrol_snapshot44}. Anticipating how strongly a weather situation
+affects an airport is therefore relevant for airline operations control,
 airport capacity planning and aviation authorities.
 
-Existing information sources only partly answer this need. Official
-statistics report weather mainly as an aggregated delay cause, and access to
-detailed dashboards is restricted to aviation professionals
-\cite{prr2025}. Public flight trackers show the live
-situation but provide no historical baseline, while commercial flight data is
-paid and closed. Academic studies on weather-induced delay propagation, such
-as \cite{bombelli2023}, focus on the U.S.\ network and do not provide a
-reusable pipeline. What is missing is an open, reproducible, hour-by-hour view
-of how weather affects traffic and delays at individual European airports,
-comparable across airports of different size. We chose this project to close
-this gap for three concrete user groups, represented by the personas
-introduced with the business intelligence questions
-(Section~\ref{sec:personas}).
-
-The topic is also well suited to the objectives of this module. It combines a
-high-frequency, semi-structured stream of aircraft positions (adsb.lol),
-paginated flight schedule snapshots (AirLabs), weather observations
-(Open-Meteo) and static airport master data (OurAirports). Deriving airport
-activity from raw positions, aligning traffic and delays with the weather per
-airport and hour, and modelling the result in a star schema requires every
-stage of a modern data platform: scheduled ingestion, a layered data lake,
-transformation and validation, and a dimensional data warehouse for business
-intelligence. Since all sources are freely available and the solution runs on
-a limited cloud budget of 50~USD, the approach can be reproduced and extended
-to further airports.
+Existing sources only partly answer this need. Official statistics report
+weather mainly as an aggregated delay cause \cite{prr2025}, public flight
+trackers show the live situation without a historical baseline, commercial
+flight data is closed, and academic studies such as \cite{bombelli2023} focus
+on the U.S.\ network without a reusable pipeline. We chose this project to
+provide an open, reproducible, hour-by-hour view of how weather affects
+traffic and delays at individual European airports of different size. The
+topic also covers every stage of a modern data platform, from the ingestion
+of heterogeneous open sources to a dimensional data warehouse, on a cloud
+budget of 50~USD.
 
 % ===========================================================================
 \section{\label{sec:intro_problemdefinition}Problem Definition and Goals}
