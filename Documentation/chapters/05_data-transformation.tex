@@ -33,7 +33,13 @@ is defined in the Glue workflow \texttt{gold-star-schema}
 \texttt{gold-dimensions} daily at 05:45~UTC, and two conditional triggers
 start the next job only when the previous one has succeeded. All gold jobs
 run with two G.1X workers, a timeout of 20~minutes and no automatic retries.
-\missing{schedule of the AirLabs and Open-Meteo silver jobs}.
+
+The silver jobs run on their own Glue schedules (UTC) before the gold
+workflow: \texttt{adsb-positions-silver} daily at 03:30~UTC, the AirLabs
+silver job every four hours at minute~20 (00:20, 04:20, \ldots~UTC), which
+processes the ingestion runs of the preceding hours, and the Open-Meteo silver
+job daily at 05:30~UTC. All silver jobs run with two G.1X workers and no
+automatic retries.
 
 % ===========================================================================
 \section{\label{sec:ds_tl}Transformation Logic}
@@ -317,8 +323,8 @@ schema design and writes nothing.
 \midrule
 Accuracy & Quality status and issues per AirLabs record; implausible records filtered (Table~\ref{tab:dt_cleaning}) & Receiver coverage and modelled weather (Section~\ref{sec:data_sources}); barometric altitude deviates with air pressure \\
 Consistency & Unique keys checked before writing; all fact rows reference a dimension row; one time key and UTC in all facts & Units fixed by the Open-Meteo defaults and named in the columns \\
-Completeness & Hour spine shows missing data as \texttt{NULL}; ingestion quality per AirLabs query; logged counts of ADS-B polls (720 expected per day), hours with each source, flights with delay, weather and aircraft & \missing{share of hours with ADS-B, AirLabs and weather data per airport; share of valid / incomplete / invalid AirLabs records} \\
-Timeliness & Daily ADS-B job; three-day look-back for AirLabs and Open-Meteo; gold rebuilt daily at 05:45~UTC & Gold reflects the data up to the last completed hour \\
+Completeness & Hour spine shows missing data as \texttt{NULL}; ingestion quality per AirLabs query; logged counts of ADS-B polls (720 expected per day), hours with each source, flights with delay, weather and aircraft & Share of hours with data per airport, counted from the start of each source until 10~Dec~2026: ADS-B (from 6~Nov) 95--98\,\%, AirLabs coverage (from 25~Nov, Bern 28~Nov) 99--100\,\%, weather (from 1~Nov) 100\,\% except the hours after the last daily weather run. AirLabs records: 22,244 valid, 1 incomplete, 0 invalid \\
+Timeliness & Daily ADS-B job; three-day look-back for AirLabs and Open-Meteo; gold rebuilt daily at 05:45~UTC & Gold reflects the data up to the last completed hour; weather is available up to the last run of the daily Open-Meteo silver job \\
 \bottomrule
 \end{tabularx}
 \caption{Data quality dimensions and checks}
