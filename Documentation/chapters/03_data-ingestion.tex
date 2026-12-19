@@ -43,10 +43,19 @@ OurAirports & CSV files from \texttt{github.com/}\allowbreak\texttt{davidmeggins
   \item \textbf{Open-Meteo} \cite{openmeteo_docs} is queried for \texttt{weather\_code},
   temperature, cloud cover, rain, showers, snowfall, precipitation,
   visibility, wind speed and direction at 10--180~m and gusts; the
-  \texttt{current} block contains the latest 15-minute model values. In
-  addition, hourly backfill files in the same bronze prefix fill gaps of the
-  live data (Section~\ref{sec:ds_tl}). \missing{how and for which period the
-  backfill files were loaded}.
+  \texttt{current} block contains the latest 15-minute model values.
+  Live ingestion started on 19~November~2026. To cover the whole analysis
+  period from 1~November~2026 with the same variables, a one-off backfill was
+  loaded on 6~December~2026 by a manual run of the same Lambda function with a
+  start and end date. It uses the Open-Meteo Historical Forecast API
+  (\texttt{historical-forecast-api.}\allowbreak\texttt{open-meteo.com}), which returns archived
+  hourly model values, and falls back to the forecast API with
+  \texttt{start\_date} and \texttt{end\_date}. Each hourly value is written to
+  the same bronze prefix in the format of a live file (\texttt{interval} =
+  3600~s, file name \texttt{open-meteo-backfill\_}\allowbreak\texttt{<ICAO>\_<ts>.json.gz}). The
+  request was extended by weather code, temperature and cloud cover during the
+  project; live values without them are completed from the backfill of the same
+  hour (Section~\ref{sec:ds_tl}).
   \item \textbf{OurAirports} \cite{ourairports_data} provides coordinates, type and runways. The
   airport tiers are verified manually, since type and runway count alone are
   not a reliable indicator (e.g.\ Munich is a hub with two runways).

@@ -120,7 +120,7 @@ Table~\ref{tab:ds_layout}.
 \texttt{wx\_silver.adsb\_positions} & \texttt{date}, \texttt{airport\_icao} & daily & \texttt{bronze/adsb\_lol} \\
 \texttt{wx\_silver.silver\_airlabs\_flight\_schedules} & \texttt{airport\_id}, \texttt{operation\_date} & per run & \texttt{bronze/airlabs} \\
 \texttt{wx\_silver.silver\_airlabs\_ingestion\_quality} & \texttt{snapshot\_date} & per run & \texttt{bronze/airlabs/\_manifests} \\
-\texttt{wx\_silver.silver\_open\_meteo\_weather} & \texttt{airport\_icao}, \texttt{observation\_date} & \missing{schedule} & \texttt{bronze/open-meteo} \\
+\texttt{wx\_silver.silver\_open\_meteo\_weather} & \texttt{airport\_icao}, \texttt{observation\_date} & daily & \texttt{bronze/open-meteo} \\
 \texttt{wx\_gold.dim\_*} & none & daily & silver tables, \texttt{bronze/ourairports} \\
 \texttt{wx\_gold.fact\_flight} & none & daily & AirLabs and weather silver, \texttt{dim\_airport} \\
 \texttt{wx\_gold.fact\_airport\_hour} & none & daily & silver tables, \texttt{fact\_flight}, dimensions \\
