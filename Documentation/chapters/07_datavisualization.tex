@@ -45,10 +45,10 @@ Table~\ref{tab:dv_vism} shows how the tasks are implemented.
 \toprule
 \textbf{Task} & \textbf{Lena (BQ1)} & \textbf{Marco (BQ2)} & \textbf{Sofia (BQ3)} \\
 \midrule
-Overview & Heatmap of all hours and weather classes & Bars per tier and weather class & Matrix of airports and weather classes \\
+Overview & Heatmap of all tiers, weather classes and hours & Bars per tier and weather class & Two matrices of airports and weather classes (multi view) \\
 Zoom and filter & Tier, hour and weather class & Weather class & Airport, direction and weather class \\
 Details on demand & Value in each cell; number of hours in the tooltip & Change, hours and standard deviation on each bar & Value in each cell; number of flights in the tooltip \\
-Relate & Weather classes at the same hour (column) & Loss and variability side by side (multi view), same tier colours & Airports under the same weather (column) \\
+Relate & Hub and smaller tiers at the same hour (column) & Loss and variability side by side (multi view), same tier colours & Airports under the same weather (column) \\
 \midrule
 History, extract & \multicolumn{3}{l}{Provided by Tableau (undo and redo, export of views and data)} \\
 \bottomrule
@@ -57,15 +57,13 @@ History, extract & \multicolumn{3}{l}{Provided by Tableau (undo and redo, export
 \label{tab:dv_vism}
 \end{table}
 
-The filters are set in the Tableau worksheets and are not yet offered as controls on the dashboards.
-The task \emph{zoom and filter} is therefore only partly fulfilled for a reader without access to
-the workbook.
+The filters are set in the Tableau worksheets.
 
 VISM describes which tasks a visualization should support, but not which chart to use. Two further
 principles guided this choice:
 \begin{itemize}
   \item \textbf{Accuracy of perception.} Cleveland and McGill~\cite{cleveland1984} showed that people judge positions and lengths more accurately than areas or colours. Marco has to compare sizes, so he gets bars and positions on an axis. Lena and Sofia first have to spot patterns in a grid. There, colour guides the eye, and the number printed in each cell gives the exact value.
-  \item \textbf{Colour matches the data.} A diverging scheme suits data with a meaningful midpoint, a sequential scheme suits data that runs from low to high~\cite{harrower2003}. The activity change has such a midpoint (0\,\%, as in clear weather) and uses orange for losses and blue for gains, a hue pair recommended for diverging schemes~\cite{brewer1996}. The share of delayed flights starts at zero and uses a single red scale. The tiers keep the same colour in both of Marco's charts.
+  \item \textbf{Colour matches the data.} A diverging scheme suits data with a meaningful midpoint, a sequential scheme suits data that runs from low to high~\cite{harrower2003}. The activity change has such a midpoint (0\,\%, as in clear weather) and uses orange for losses and blue for gains, a hue pair recommended for diverging schemes~\cite{brewer1996}. The Weather Delay Difference has the same midpoint and also uses a diverging scheme; here, blue marks longer and orange shorter delays than in clear weather. The share of delayed flights starts at zero and uses a single red scale. The tiers keep the same colour in both of Marco's charts.
 \end{itemize}
 
 %\section{\label{sec:dv_dlv}Data Lake Visualization}
@@ -95,24 +93,20 @@ Ratios are calculated in Tableau, so that they remain correct for each selection
     Activity change & Mean of (\texttt{low\_altitude\_aircraft} / baseline) $-$ 1 & Lena, Marco\\
     Standard deviation & Standard deviation of the ratio (\texttt{low\_altitude\_aircraft} / baseline) & Marco\\
     Share of delayed flights & Flights with \texttt{delay\_minutes} $\geq$ 15, divided by all flights & Sofia\\
-    Weather Delay Difference & Mean \texttt{delay\_minutes} minus the mean of clear departures at the same airport & Additional worksheet (BQ3)\\
+    Weather Delay Difference & Mean \texttt{delay\_minutes} minus the mean of clear departures at the same airport & Sofia\\
     \bottomrule
   \end{tabularx}
   \caption{Calculated fields of the Tableau workbook}
   \label{tab:dv_fields}
 \end{table}
 
-\paragraph{Lena: activity by hour and weather class (BQ1).}
-Figure~\ref{fig:dv_lena} shows the activity change for each hour of the day (UTC; local winter time is one hour later). The row \emph{clear} is 0\,\% by definition and serves as visual reference. White cells mean that this weather did not occur in that hour; the grey snow cell at 01:00 has no valid baseline. A row can be read as a daily profile, a column as a comparison of weather classes at the same hour.
-% ACHTUNG: Der Filter airport_tier steht im Workbook auf hub + large + regional.
-% Wird er auf "hub" gesetzt und der Screenshot ersetzt, muessen der naechste Satz,
-% die Bildunterschrift und der erste Absatz der Antwort zu BQ1 angepasst werden.
-The view covers all three airports together. The result for the hub alone is shown in Figure~\ref{fig:dv_marco}.
+\paragraph{Lena: activity by hour, tier and weather class (BQ1).}
+Figure~\ref{fig:dv_lena} shows the activity change compared with clear sky for each hour of the day (UTC; local winter time is one hour later). The hub is in the top block, because it is the airport Lena plans for. The blocks below show the large and the regional airport, so that she can see whether a pattern is specific to the hub or common to all airports. A row can be read as a daily profile, a column as a comparison at the same hour. White cells mean that this weather did not occur in that hour, grey cells without a number that no change could be calculated. No snow was recorded in Geneva.
 
 \begin{figure}[h]
   \centering
   \includegraphics[width=\textwidth]{dashboard_lena.png}
-  \caption{Dashboard for Lena: change of low-level activity compared with clear sky, by hour (UTC) and weather class, all three airports}
+  \caption{Dashboard for Lena: change of low-level activity compared with clear sky, by airport tier, weather class and hour (UTC). Hub: Zurich, large: Geneva, regional: Bern}
   \label{fig:dv_lena}
 \end{figure}
 
@@ -127,12 +121,12 @@ Figure~\ref{fig:dv_marco} compares the tiers in two ways. The bars on the left s
 \end{figure}
 
 \paragraph{Sofia: delay matrix (BQ3).}
-Figure~\ref{fig:dv_sofia} shows the share of departures delayed by 15 minutes or more, with airports as rows and weather classes as columns. Dark cells are the critical combinations. Empty cells mean that no departure was recorded under this weather. The Weather Delay Difference in minutes is calculated in an additional worksheet with the same layout.
+The matrix on the left of Figure~\ref{fig:dv_sofia} shows the share of departures delayed by 15 minutes or more, with airports as rows and weather classes as columns. Dark cells are the critical combinations. The matrix on the right has the same layout and shows the Weather Delay Difference: how many minutes longer (positive) or shorter (negative) the mean departure delay is than in clear weather. The left matrix thus shows how often departures are clearly delayed, the right one by how much the mean delay changes. Empty cells mean that no departure was recorded under this weather.
 
 \begin{figure}[h]
   \centering
   \includegraphics[width=\textwidth]{dashboard_sofia.png}
-  \caption{Dashboard for Sofia: share of departures delayed by 15 minutes or more, by airport and weather class}
+  \caption{Dashboard for Sofia: share of departures delayed by 15 minutes or more (left) and Weather Delay Difference in minutes (right), by airport and weather class}
   \label{fig:dv_sofia}
 \end{figure}
 
@@ -162,34 +156,36 @@ Table~\ref{tab:dv_results} summarises the activity changes behind BQ1 and BQ2. W
 \end{table}
 
 \paragraph{BQ1 (Lena): How much activity will the hub lose per hour, and how much reserve is needed?}
-\emph{In snow, the hub lost about 14\,\% of its hourly activity, but this rests on only eight hours. Rain caused no loss. No thunderstorm appears in the dashboards, so this part of the question remains open.}
+\emph{Rain caused no loss at the hub. In snow, the hub lost about 14\,\% of its hourly activity on average, but this rests on only eight hours and comes mainly from the night. No thunderstorm appears in the dashboards, so this part of the question remains open.}
+
+The hub block in Figure~\ref{fig:dv_lena} shows where the average of $-14$\,\% in snow comes from. The large losses occurred at 23:00 ($-67$\,\%) and 00:00~UTC ($-47$\,\%), when there is little traffic and a few aircraft change the percentage strongly. Between 06:00 and 11:00~UTC, the values range from $-25$\,\% to $+25$\,\% and are close to zero on average. A loss during the busy hours is therefore not visible so far. In rain, the hub stays between $-5$\,\% and $+3$\,\% in every hour from 05:00 to 17:00~UTC.
+
+The comparison with the smaller tiers shows that this stability is specific to the larger airports. In rain, the regional airport lost between 26\,\% and 62\,\% in every hour from 08:00 to 18:00~UTC.
 
 Fog does not reduce activity in Zurich in our data either; the change is even positive ($+11$\,\%). We do not read this as an effect of fog. In the workbook version based on the extract of 17~December, the same value was $-7$\,\% (108 hours). A result that changes its sign within days is not stable, and the baseline does not account for weekdays or for busier days before the holidays.
 
-The hourly profile across all three airports (Figure~\ref{fig:dv_lena}) shows losses in most hours: 19 of 24 for rain and 18 of 24 for fog. In rain, every hour from 08:00 to 17:00~UTC lies between $-3$\,\% and $-20$\,\%. The extreme values, such as $-100$\,\% at night or $+148$\,\% at 06:00 in snow, come from very few snow hours and partly from hours with little traffic, where a single aircraft changes the percentage strongly.
-
-For planning, this means that rain alone does not call for additional reserve because of lost movements. For snow, a loss of about one movement in seven per hour is a first working assumption. The dashboards cannot give a number of reserve aircraft and crews: this also requires the airline's fleet, rotation and crew data, which are not part of the warehouse.
+For planning, this means that rain alone does not call for additional reserve because of lost movements. For snow, the data does not yet support a fixed reserve figure per hour. The delays are the more important signal here: in snow, 62.5\,\% of departures in Zurich were delayed by 15 minutes or more (Figure~\ref{fig:dv_sofia}), which can also tie up aircraft and crews. The dashboards cannot give a number of reserve aircraft and crews: this also requires the airline's fleet, rotation and crew data, which are not part of the warehouse.
 
 \paragraph{BQ2 (Marco): Do regional airports lose more traffic than hubs, and is an investment justified?}
 \emph{Yes, the regional airport lost more activity than the hub in every weather class. This supports a closer look at an investment, but does not justify one by itself.}
 
-Bern lies below Zurich in fog ($-20$\,\% versus $+11$\,\%), rain ($-35$\,\% versus $0$\,\%) and snow ($-56$\,\% versus $-14$\,\%). Rain is the most reliable result: the loss is about five times its standard error and was similar in the extract of 17~December ($-32$\,\%). For snow the difference is large, but with 24 hours in Bern and 8 in Zurich it is not statistically secured. Geneva lies between the two in fog and close to the hub in rain.
+Bern lies below Zurich in fog ($-20$\,\% versus $+11$\,\%), rain ($-35$\,\% versus $0$\,\%) and snow ($-56$\,\% versus $-14$\,\%). Rain is the most reliable result: the loss is about five times its standard error, was similar in the extract of 17~December ($-32$\,\%) and appears in 23 of 24 hours of the day (Figure~\ref{fig:dv_lena}). For snow the difference is large, but with 24 hours in Bern and 8 in Zurich it is not statistically secured. Geneva lies between the two in fog and close to the hub in rain.
 
 The scatter plot adds a second finding. The standard deviation in Bern is 1.2 to 1.7, compared with 0.3 to 0.7 at the two larger airports. Operations in Bern are thus not only reduced more, but also much less predictable. Part of this is a scale effect, since a few aircraft more or less weigh heavily at a small airport.
 
 Three points limit the conclusion for an investment. Each tier is represented by one airport, so the result describes Bern rather than regional airports in general. Low-level activity can also contain private flights, which may avoid bad weather by choice and would not benefit from better equipment in the same way. Finally, winter and low-visibility equipment addresses snow and fog, whereas the most reliable loss occurs in rain. Before investing, Marco should repeat the analysis with a full winter and compare the lost scheduled movements with the costs.
 
 \paragraph{BQ3 (Sofia): Under which conditions do delays increase the most, and how do airports differ?}
-\emph{The share of delayed departures rises most in snow in Zurich. In fog and rain it rises in Zurich, but not in Geneva.}
+\emph{Delays increase most in snow in Zurich, by both KPIs. In fog and rain, the share of delayed departures rises in Zurich but not in Geneva, while the mean delay does not rise at either airport.}
 
 In Zurich, 62.5\,\% of departures in snow were delayed by 15 minutes or more, 2.5 times the share in clear weather (25.2\,\%). Fog (35.8\,\%) and rain (35.7\,\%) each lie about 10.5 percentage points above clear weather. In Geneva, the share is lower in fog (11.2\,\%) and almost unchanged in rain (16.8\,\%) compared with clear weather (17.5\,\%). Bern has recorded departures in clear weather only, none of them delayed, so it cannot be assessed.
 
-The second KPI, the Weather Delay Difference, does not confirm the effect of fog in Zurich. In the additional worksheet, the mean departure delay in fog was 2.4 minutes \emph{lower} than in clear weather in Zurich, and 4.4 minutes lower in Geneva. More flights over the threshold but a lower mean may have a technical cause: the mean uses only flights with a reported delay, while the share counts missing delays as not delayed. If delays are reported more completely in some weather classes than in others, the shares are not fully comparable. The result for fog should therefore be treated as open until both KPIs are calculated on the same flights.
+The Weather Delay Difference confirms the result for snow: the mean departure delay in Zurich was 28.1 minutes longer than in clear weather. It does not confirm an effect of fog and rain. In Zurich, the mean delay was 3.3 minutes \emph{shorter} in fog and 1.0 minute shorter in rain; in Geneva, it was 5.4 and 0.4 minutes shorter. In Zurich, the two KPIs therefore point in different directions. More flights over the threshold but a lower mean may have a technical cause: the mean uses only flights with a reported delay, while the share counts missing delays as not delayed. If delays are reported more completely in some weather classes than in others, the shares are not fully comparable. The results for fog and rain in Zurich should therefore be treated as open until both KPIs are calculated on the same flights.
 
 For Sofia, snow in Zurich is the combination to observe first. The snow sample is small, since Zurich had only eight snow hours in the observed period (Table~\ref{tab:dv_results}).
 
 \paragraph{Overall picture and reliability.}
-Together, the dashboards suggest two different reactions to bad weather. In rain, the hub keeps its movements but shows more delayed departures, whereas the regional airport loses movements. This fits the different roles of the airports, but remains indicative for three reasons:
+Together, the dashboards suggest two different reactions to bad weather. In rain, the hub keeps its movements but shows a larger share of delayed departures, whereas the regional airport loses movements. This fits the different roles of the airports, but remains indicative for three reasons:
 \begin{itemize}
   \item \textbf{Few extreme events.} The data covers a few weeks from November 2026, with 32 snow hours at two airports and no thunderstorm in the dashboards (Section~\ref{sec:data_sources}).
   \item \textbf{Association, not cause.} Season, weekday and holiday traffic can overlap with the weather and are not controlled for in the dashboards.
