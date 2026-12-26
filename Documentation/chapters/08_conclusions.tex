@@ -1,46 +1,98 @@
 \cleardoublepage%
 \chapter{\label{chap:conclusions}Conclusions}%
 
-This section does not need to be long, but it needs to be concrete. Explain what you found, what you did not find, and what needs to be done next. No more than two pages maximum. 
-
 \section{\label{sec:c_discussion}Discussion of the Solution}
-Proper discussion of the solution. Highlight the advantages, disadvantages, trade-offs in terms or technologies used etc. 
+
+The project delivers an automated pipeline from four open data sources to a
+star schema, which is visualised in three Tableau dashboards. Its main design
+decisions involve the following trade-offs:
+
+\begin{itemize}
+  \item \textbf{Serverless lakehouse:} Lambda, S3, Glue and Athena need no
+  server operation and cost little when idle, which suited the budget of
+  50~USD. In return, keys are not enforced by the engine and must be checked in
+  the jobs, and Spark is oversized for the current data volume.
+  \item \textbf{Batch instead of streaming:} daily processing is simple and
+  sufficient for planning decisions, but the platform cannot support
+  decisions during an ongoing weather event.
+  \item \textbf{Raw bronze layer and full gold rebuild:} results can be
+  reproduced from the original responses, and re-running a gold job creates no
+  duplicates. The cost is many small files in bronze and a gold run time that
+  grows with the collection period.
+  \item \textbf{Open data sources:} they are free or inexpensive, but limit
+  accuracy. ADS-B reception near the ground is incomplete, weather values are
+  modelled, and AirLabs does not report a delay for every flight.
+\end{itemize}
 
 \section{\label{sec:c_outcomes}Project Outcomes}
-Proper discussions of the project outcomes. 
+
+\paragraph{What we found.} Traffic, delays and weather are integrated per
+airport and hour for Zurich, Geneva and Bern. The results
+(Section~\ref{sec:dv_bq}) are:
+\begin{itemize}
+  \item \textbf{RQ1 / BQ1 (traffic):} Rain did not reduce activity in Zurich
+  (0\,\%). In snow, activity was 14\,\% lower than in clear weather, but this
+  rests on only eight hours. The value for fog (+11\,\%) is not stable and is
+  not interpreted as an effect of fog.
+  \item \textbf{RQ2 / BQ2 (airport tier):} Bern lost more activity than Zurich
+  in every observed adverse weather class. The most reliable result is rain:
+  $-35$\,\% in Bern, compared with 0\,\% in Zurich and $-1$\,\% in Geneva.
+  Activity in Bern also varied more.
+  \item \textbf{RQ3 / BQ3 (delays):} Delays increased most in snow in Zurich:
+  62.5\,\% of departures were delayed by 15~minutes or more (clear weather:
+  25.2\,\%), and the mean delay was 28.1~minutes longer. For fog and rain in
+  Zurich, the two KPIs contradict each other, so the effect remains open. In
+  Geneva, neither KPI increased.
+\end{itemize}
+
+\paragraph{What we could not show.} The results are indicative and describe
+associations, not causes:
+\begin{itemize}
+  \item The data covers a few weeks, with 32 snow hours in total and no
+  thunderstorm in the dashboards. The effect of thunderstorms remains
+  unanswered.
+  \item Each tier is represented by one airport. The results describe Bern
+  rather than regional airports in general, and three Swiss airports do not
+  represent Europe. Delays in Bern could not be assessed, because departures
+  were only recorded in clear weather.
+  \item The number of reserve aircraft and crews (BQ1) cannot be derived
+  without the airline's fleet and crew data.
+\end{itemize}
 
 \section{\label{sec:c_futurew}Future Work}
 
-Areas to improve the project. What would you do different?
+The next steps, in order of priority, are:
+\begin{enumerate}
+  \item \textbf{More data:} collect at least one full year and monitor several
+  airports per tier, to cover more snow and thunderstorms and to separate the
+  effect of the tier from that of a single airport.
+  \item \textbf{Consistent KPIs:} calculate both delay KPIs on the same
+  flights, and use one clear-sky baseline in the gold layer and in Tableau
+  that accounts for weekdays and holidays.
+  \item \textbf{Better measurements:} use weather station reports (METAR)
+  instead of modelled values, and detect individual take-offs and landings
+  instead of counting low-level aircraft.
+  \item \textbf{More reliable operation:} start the gold workflow when the
+  silver jobs have succeeded instead of at a fixed time, and add CloudWatch
+  alarms for failed runs and missing data.
+  \item \textbf{Simpler maintenance:} move duplicated helper functions into a
+  shared Python module, read the airport list from one configuration file,
+  align Glue versions and table names, and store the silver job definitions in
+  the repository.
+\end{enumerate}
 
-% Moved from Section 5.4 (limitations of the current implementation)
-\begin{itemize}
-  \item \textbf{Weather code history:} the WMO weather code was added to the
-  Open-Meteo request during the project. For earlier hours it is only
-  available if a backfill was loaded; otherwise the class is derived from
-  measurements and thunderstorms cannot be identified. The backfill itself is
-  not part of the automated pipeline.
-  \item \textbf{Duplicated logic:} helper functions (e.g.\ reading the weather,
-  writing a table) are copied into each gold job, and the list of monitored
-  airports and the IATA--ICAO mapping exist in
-  \texttt{config/airports.yaml}, in the AirLabs Lambda function and in the
-  gold jobs. A shared Python module
-  (provided to Glue via \texttt{--extra-py-files}) and reading the airport
-  configuration from S3 would remove this duplication.
-  \item \textbf{Consistency between jobs:} the gold workflow runs on Glue~5.0
-  (Spark~3.5), the ADS-B silver job on Glue~6.0, and naming differs slightly
-  between sources (e.g.\ the bronze prefix \texttt{open-meteo} and the silver
-  prefix \texttt{open\_meteo}, table names with and without the prefix
-  \texttt{silver\_}). Aligning versions and names would simplify
-  maintenance.
-  \item \textbf{Job definitions:} the gold workflow, IAM policies and
-  schedules are versioned in \texttt{infrastructure/}; the Glue job
-  definitions of the silver jobs (workers, schedules) are only configured in
-  the AWS console. Storing them in the repository as well would make the setup
-  fully reproducible.
-\end{itemize}
-
+\paragraph{What we would do differently.} We would test the access to every
+source from AWS before designing the pipeline: OpenSky blocked requests from
+AWS and had to be replaced by adsb.lol. We would also fix the required
+variables before starting the collection, because the weather code was added
+later and required a backfill. Finally, we would start collecting earlier,
+since missed live data cannot be recovered.
 
 \section{\label{sec:c_GenAI}GenAI Declaration}
 
-Describe how and where you use GenAI solutions.
+We used generative AI tools (Claude and Gemini) as support in this
+project. For the report, they were used to draft and revise text, including
+this chapter, based on our own documentation and code. For the implementation,
+they were used for writing and debugging Lambda and Glue code and for general questions about the project.
+We reviewed all generated content and tested generated code before
+using it. The project team is responsible for the final content.
